@@ -47,6 +47,10 @@ class NumericServer(vLLMHttpServer):
                 request_id, prompt, sampling_params, lora_request=lora_request, priority=priority,
                 data_parallel_rank=data_parallel_rank,
             )
+        except (ValueError, EngineDeadError):
+            raise
+        except Exception as failure:
+            raise RequestFailure(f"Engine could not admit request {request_id}") from failure
         finally:
             self._admitting -= 1
 
