@@ -1,0 +1,34 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from opd_tfm.train import make_plan
+
+
+class TrainTests(unittest.TestCase):
+    def test_budget_and_comparable_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            args = SimpleNamespace(method="grpo", profile="main", seed=46, steps=25, save_every=5, mode="lora",
+                                   data=path, cache=path, model=path, out=path / "run", gpus=2, lr=None,
+                                   temperature=0.7, rollout_memory=0.5, max_num_seqs=16)
+            manifest = {"counts": {"adapt": 512}, "prompt_limit": 7000, "response_limit": 16,
+                        "sft_max": 7009, "cache_sha256": "abc"}
+            _, _, main, main_profile = make_plan(args, manifest)
+            args.profile = "k8"
+            _, _, k8, k8_profile = make_plan(args, manifest)
+            self.assertEqual(main_profile["B"] * main_profile["K"], k8_profile["B"] * k8_profile["K"])
+            self.assertEqual(main_profile["M"] * main_profile["K"], k8_profile["M"] * k8_profile["K"])
+            self.assertIn("actor_rollout_ref.actor.ppo_mini_batch_size=8", main)
+            self.assertIn("actor_rollout_ref.rollout.n=8", k8)
+            self.assertIn("actor_rollout_ref.rollout.max_model_len=7016", main)
+            self.assertIn("algorithm.rollout_correction.bypass_mode=false", main)
+            args.gpus = 3
+            with self.assertRaisesRegex(ValueError, "actor DP"):
+                make_plan(args, manifest)
+            args.method, args.profile, args.gpus, args.lr = "sft", "main", 2, 1e-5
+            _, _, sft, _ = make_plan(args, manifest)
+            self.assertIn("model.lora_rank=16", sft)
+            self.assertIn("model.lora_alpha=32", sft)
+            self.assertIn('engine.strategy="fsdp2"', sft)

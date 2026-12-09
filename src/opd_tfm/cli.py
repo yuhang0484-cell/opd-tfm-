@@ -28,8 +28,47 @@ def main():
     teacher.add_argument("--device", default="cpu")
     teacher.add_argument("--seed", type=int, default=45)
 
+    export = commands.add_parser("export", help="scan prompt lengths and export matched veRL datasets")
+    add_artifact_args(export)
+    export.add_argument("--model", type=Path, required=True)
+    export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--max-prompt-length", type=int)
+
+    training = commands.add_parser("train", help="run the pinned veRL SFT or GRPO trainer")
+    training.add_argument("--method", choices=("sft", "grpo"), required=True)
+    training.add_argument("--profile", choices=("smoke", "main", "no-std", "k8"), default="smoke")
+    training.add_argument("--mode", choices=("full", "lora"), default="full")
+    for name in ("data", "model", "verl", "out"):
+        training.add_argument(f"--{name}", type=Path, required=True)
+    training.add_argument("--cache", type=Path)
+    training.add_argument("--gpus", type=int, required=True)
+    training.add_argument("--steps", type=int, required=True)
+    training.add_argument("--seed", type=int, default=46)
+    training.add_argument("--save-every", type=int, default=10)
+    training.add_argument("--lr", type=float)
+    training.add_argument("--temperature", type=float, default=0.7)
+    training.add_argument("--rollout-memory", type=float, default=0.5,
+                          help="vLLM fraction of GPU memory")
+    training.add_argument("--max-num-seqs", type=int, default=16)
+    training.add_argument("--resume", action="store_true")
+    training.add_argument("--print-command", action="store_true")
+
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.out, args.concrete, args.split_seed, args.context_seed, args.synthetic_seed)
     elif args.command == "cache":
         build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
+    elif args.command == "export":
+        from .export import export_training
+
+        export_training(args.prepared, args.tier, args.cache, args.model, args.out, args.max_prompt_length)
+    elif args.command == "train":
+        from .train import train
+
+        train(args)
+
+
+def add_artifact_args(command):
+    command.add_argument("--prepared", type=Path, required=True)
+    command.add_argument("--tier", choices=("full", "64"), required=True)
+    command.add_argument("--cache", type=Path, required=True)

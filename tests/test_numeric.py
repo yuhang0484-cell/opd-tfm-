@@ -2,8 +2,8 @@ import unittest
 from decimal import Decimal
 from types import SimpleNamespace
 
-from opd_tfm.numeric import domain_for, finish, first_hit, round_display, score
-from opd_tfm.stream import RequestFailure, consume_numeric_request
+from opd_tfm.numeric import domain_for, finish, round_display, score
+from opd_tfm.stream import RequestFailure, consume_numeric_request, trim_numeric_candidate
 
 
 class NumericTests(unittest.TestCase):
@@ -49,14 +49,15 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         async def abort(request_id, *, internal):
             aborted.append((request_id, internal))
 
-        result = await consume_numeric_request(queue, decode, abort, object(), first_hit)
+        result = await consume_numeric_request(queue, decode, abort, object())
         self.assertEqual(aborted, [("internal", True)])
         self.assertEqual(result.outputs[0].finish_reason, "numeric_stop")
-        self.assertEqual(first_hit(candidate.token_ids, decode), (3, "37.50"))
-        self.assertEqual(decode(candidate.token_ids[:3]), " 37.502")
+        ids, logprobs, display = trim_numeric_candidate(candidate.token_ids, [-1, -2, -3, -4], decode)
+        self.assertEqual((ids, logprobs, display), ([0, 1, 2], [-1, -2, -3], "37.50"))
+        self.assertEqual(decode(ids), " 37.502")
 
     async def test_engine_abort_is_never_a_numeric_candidate(self):
         candidate = SimpleNamespace(token_ids=[0], finish_reason="abort")
         queue = SimpleNamespace(get_nowait=lambda: SimpleNamespace(outputs=[candidate], finished=True))
         with self.assertRaisesRegex(RequestFailure, "aborted"):
-            await consume_numeric_request(queue, lambda _: "37.50", None, object(), first_hit)
+            await consume_numeric_request(queue, lambda _: "37.50", None, object())

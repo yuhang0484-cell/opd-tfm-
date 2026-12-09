@@ -9,8 +9,7 @@ from vllm.sampling_params import RequestOutputKind
 from vllm.v1.engine.exceptions import EngineDeadError
 from verl.workers.rollout.vllm_rollout.vllm_async_server import vLLMHttpServer
 
-from .numeric import first_hit
-from .stream import RequestFailure, consume_numeric_request
+from .stream import RequestFailure, consume_numeric_request, trim_numeric_candidate
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ class NumericServer(vLLMHttpServer):
             self._admitting -= 1
 
         try:
-            return await consume_numeric_request(queue, self._decode, self.engine.abort, STREAM_FINISHED, first_hit)
+            return await consume_numeric_request(queue, self._decode, self.engine.abort, STREAM_FINISHED)
         except (Exception, asyncio.CancelledError) as failure:
             if not isinstance(failure, EngineDeadError):
                 try:
@@ -72,9 +71,9 @@ class NumericServer(vLLMHttpServer):
         if output.log_probs is not None and len(output.log_probs) != len(output.token_ids):
             raise ValueError("vLLM sampled token and log probability counts differ")
         if reason == "numeric_stop":
-            count, _ = first_hit(output.token_ids, self._decode)
-            output.token_ids = output.token_ids[:count]
-            if output.log_probs is not None:
-                output.log_probs = output.log_probs[:count]
+            tokens, log_probs, display = trim_numeric_candidate(output.token_ids, output.log_probs, self._decode)
+            output.token_ids = tokens
+            output.log_probs = log_probs
+            output.extra_fields["opd_numeric_display"] = display
         output.extra_fields.update(opd_stop_reason=reason, opd_completion_tokens=len(output.token_ids))
         return output

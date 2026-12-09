@@ -4,7 +4,8 @@ import argparse
 import subprocess
 from pathlib import Path
 
-VERL_COMMIT = "769b3e600203af5257caad7b7cdb4588b75e4e2e"
+from opd_tfm.runtime import VERL_COMMIT
+
 SERVER = "verl/workers/rollout/vllm_rollout/vllm_async_server.py"
 BEFORE = "        self.server_class = ray.remote(vLLMHttpServer)"
 AFTER = """        from opd_tfm.verl_server import NumericServer
