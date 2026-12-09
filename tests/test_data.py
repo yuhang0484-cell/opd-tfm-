@@ -2,7 +2,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from opd_tfm.artifacts import read_json, read_rows
 from opd_tfm.data import load_prepared, prepare, split_rows
 from opd_tfm.prompt import render_prompt
 from opd_tfm.teacher import build_cache, match_cache
@@ -12,7 +11,8 @@ class DataTests(unittest.TestCase):
     def test_duplicate_features_with_different_decimal_spellings_stay_together(self):
         rows = [{"features": ["5.00", "-0.0"], "row_id": "a"},
                 {"features": ["5", "0"], "row_id": "b"}]
-        self.assertIn(rows, list(split_rows(rows, 42).values()) + list(split_rows(rows[::-1], 42).values()))
+        actual = [sorted(row["row_id"] for row in part) for part in split_rows(rows, 42).values()]
+        self.assertIn(["a", "b"], actual)
 
     def test_prepare_and_cache(self):
         with tempfile.TemporaryDirectory() as tmp:

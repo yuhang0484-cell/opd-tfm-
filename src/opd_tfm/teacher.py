@@ -34,28 +34,33 @@ def build_cache(prepared, tier, destination, checkpoint, device, seed):
         predict = synthetic_predictor(features, targets)
         teacher = {"kind": "synthetic-linear", "version": "1"}
     else:
+        import numpy as np
         from tabpfn import TabPFNRegressor
+        from tabpfn.constants import ModelVersion
 
         checkpoint = Path(checkpoint).resolve(strict=True)
         if checkpoint.name != V2_CHECKPOINT:
             raise ValueError(f"Expected the official V2 checkpoint filename {V2_CHECKPOINT}")
         teacher = {"kind": "tabpfn-v2", "package_version": version("tabpfn"),
                    "checkpoint": checkpoint.name, "checkpoint_sha256": file_hash(checkpoint), "device": device}
-        model = TabPFNRegressor(model_path=checkpoint, device=device, random_state=seed)
-        model.fit(features, targets)
+        model = TabPFNRegressor.create_default_for_version(
+            ModelVersion.V2, model_path=checkpoint, device=device, random_state=seed,
+        )
+        model.fit(np.asarray(features), np.asarray(targets))
 
         def predict(rows):
-            return model.predict(rows, output_type="mean")
+            return model.predict(np.asarray(rows), output_type="mean")
 
     with new_artifact(destination) as root:
         records = []
-        for split, rows in queries.items():
-            for row, value in zip(rows, predict(feature_matrix(rows)), strict=True):
-                value = float(value)
-                if not isfinite(value):
-                    raise ValueError(f"Non-finite prediction for {row['row_id']}")
-                records.append({"context_id": context["context_id"], "row_id": row["row_id"],
-                                "split": split, "teacher_pred": value})
+        keyed_rows = [(split, row) for split, rows in queries.items() for row in rows]
+        predictions = predict(feature_matrix(row for _, row in keyed_rows))
+        for (split, row), value in zip(keyed_rows, predictions, strict=True):
+            value = float(value)
+            if not isfinite(value):
+                raise ValueError(f"Non-finite prediction for {row['row_id']}")
+            records.append({"context_id": context["context_id"], "row_id": row["row_id"],
+                            "split": split, "teacher_pred": value})
         write_rows(root / "predictions.jsonl", records)
         write_json(root / "manifest.json", {
             "version": CACHE_VERSION, "teacher": teacher, "seed": seed,

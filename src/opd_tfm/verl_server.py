@@ -70,6 +70,7 @@ class NumericServer(vLLMHttpServer):
         reason = {"completed": "eos", "length": "length", "numeric_stop": "numeric_stop"}[output.stop_reason]
         if output.log_probs is not None and len(output.log_probs) != len(output.token_ids):
             raise ValueError("vLLM sampled token and log probability counts differ")
+        output.extra_fields["opd_sampled_tokens"] = len(output.token_ids)
         if reason == "numeric_stop":
             tokens, log_probs, display = trim_numeric_candidate(output.token_ids, output.log_probs, self._decode)
             output.token_ids = tokens

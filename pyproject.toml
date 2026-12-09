@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 [project.optional-dependencies]
 concrete = ["xlrd>=2,<3"]
 teacher = ["tabpfn==10.3.0"]
-export = ["pyarrow>=16", "transformers>=4.51"]
+export = ["pyarrow>=19", "transformers>=4.51", "jinja2>=3.1"]
 
 [project.scripts]
 opd = "opd_tfm.cli:main"

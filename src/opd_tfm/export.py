@@ -20,8 +20,7 @@ def load_tokenizer(model):
     return AutoTokenizer.from_pretrained(str(model), local_files_only=True)
 
 
-def model_identity(model):
-    """Record the exact local tokenizer and base-model configuration used for this export."""
+def tokenizer_identity(model):
     model = Path(model).resolve(strict=True)
     names = ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja")
     hashes = {name: file_hash(model / name) for name in names if (model / name).is_file()}
@@ -30,6 +29,13 @@ def model_identity(model):
     config = read_json(model / "config.json")
     if config["model_type"] != "qwen3" or config["hidden_size"] != 4096 or config["num_hidden_layers"] != 36:
         raise ValueError("This experiment's base model must be Qwen3-8B")
+    return hashes
+
+
+def model_identity(model):
+    """Record the exact local tokenizer and base-model weights used for this export."""
+    model = Path(model).resolve(strict=True)
+    hashes = tokenizer_identity(model)
     weight_files = sorted(model.glob("*.safetensors"))
     if not weight_files:
         raise ValueError("Expected Qwen3-8B safetensors in the local snapshot")
@@ -43,6 +49,30 @@ def length_summary(lengths):
     return {name: values[math.ceil(len(values) * p) - 1]
             for name, p in (("p50", 0.5), ("p95", 0.95), ("max", 1))}
 
+
+
+def scan_lengths(prepared, model, destination):
+    identity = tokenizer_identity(model)
+    tokenizer = load_tokenizer(model)
+    summaries = {}
+    for tier in ("full", "64"):
+        _, context, queries = load_prepared(prepared, tier)
+        lengths = {}
+        for split, rows in queries.items():
+            values = []
+            for row in rows:
+                size = len(prompt_ids(tokenizer, render_prompt(context, row)))
+                if size + RESPONSE_TOKENS > MODEL_WINDOW:
+                    raise ValueError(f"context={context['context_id']} row={row['row_id']} prompt_tokens={size}")
+                values.append(size)
+            lengths[split] = length_summary(values)
+        summaries[tier] = {"context_id": context["context_id"], "context_size": len(context["examples"]),
+                           "token_lengths": lengths}
+    with new_artifact(destination) as out:
+        write_json(out / "lengths.json", {"template": TEMPLATE_VERSION, "tokenizer": identity,
+                                         "prepared_sha256": file_hash(Path(prepared) / "manifest.json"),
+                                         "model_window": MODEL_WINDOW, "response_limit": RESPONSE_TOKENS,
+                                         "tiers": summaries})
 
 def make_examples(context, queries, cache, dataset, tokenizer, prompt_limit):
     domain = domain_for(dataset)

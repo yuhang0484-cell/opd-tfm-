@@ -23,8 +23,6 @@ ROOT = Path(__file__).resolve().parents[2]
 def hydra_value(value):
     if isinstance(value, Path):
         value = str(value)
-    if isinstance(value, dict):
-        return "{" + ",".join(f"{key}:{hydra_value(item)}" for key, item in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ",".join(hydra_value(item) for item in value) + "]"
     return json.dumps(value, ensure_ascii=False)
@@ -85,7 +83,7 @@ def make_plan(args, manifest):
             "data.max_prompt_length": prompt_limit,
             "data.max_response_length": response_limit,
             "data.filter_overlong_prompts": False,
-            "data.apply_chat_template_kwargs": CHAT_OPTIONS,
+            "+data.apply_chat_template_kwargs.enable_thinking": CHAT_OPTIONS["enable_thinking"],
             "algorithm.adv_estimator": "grpo",
             "algorithm.norm_adv_by_std_in_grpo": profile["normalize_std"],
             "algorithm.use_kl_in_reward": False,
@@ -123,7 +121,7 @@ def make_plan(args, manifest):
             "trainer.v1.trainer_mode": "sync",
             "trainer.val_before_train": False,
             "trainer.test_freq": -1,
-            "trainer.rollout_data_dir": out / "rollouts",
+            "trainer.v1.sampler.sync_refill_failed_groups": False,
         })
         module = "verl.trainer.main_ppo"
         entry = [sys.executable, "-m", module]

@@ -28,6 +28,10 @@ def main():
     teacher.add_argument("--device", default="cpu")
     teacher.add_argument("--seed", type=int, default=45)
 
+    lengths = commands.add_parser("lengths", help="scan both full and 64-row contexts without labels")
+    for name in ("prepared", "model", "out"):
+        lengths.add_argument(f"--{name}", type=Path, required=True)
+
     export = commands.add_parser("export", help="scan prompt lengths and export matched veRL datasets")
     add_artifact_args(export)
     export.add_argument("--model", type=Path, required=True)
@@ -53,11 +57,42 @@ def main():
     training.add_argument("--resume", action="store_true")
     training.add_argument("--print-command", action="store_true")
 
+    checkpoint = commands.add_parser("checkpoint", help="export a saved checkpoint for evaluation")
+    for name in ("run", "verl", "out"):
+        checkpoint.add_argument(f"--{name}", type=Path, required=True)
+    checkpoint.add_argument("--step", type=int, required=True)
+
+    eval_parser = commands.add_parser("evaluate", help="score one baseline or greedy student on held-out rows")
+    add_artifact_args(eval_parser)
+    eval_parser.add_argument("--method", choices=("median", "teacher", "base", "sft", "grpo"), required=True)
+    eval_parser.add_argument("--split", choices=("val", "test"), required=True)
+    eval_parser.add_argument("--model", type=Path)
+    eval_parser.add_argument("--checkpoint", type=Path)
+    eval_parser.add_argument("--device", default="cuda:0")
+    eval_parser.add_argument("--out", type=Path, required=True)
+
+    diagnosis = commands.add_parser("diagnose", help="sample validation candidates without updating weights")
+    add_artifact_args(diagnosis)
+    diagnosis.add_argument("--model", type=Path, required=True)
+    diagnosis.add_argument("--temperature", type=float, required=True)
+    diagnosis.add_argument("--samples", type=int, default=4)
+    diagnosis.add_argument("--seed", type=int, default=46)
+    diagnosis.add_argument("--device", default="cuda:0")
+    diagnosis.add_argument("--out", type=Path, required=True)
+
+    comparison = commands.add_parser("compare", help="compare two evaluations on the same rows")
+    for name in ("reference", "candidate", "out"):
+        comparison.add_argument(f"--{name}", type=Path, required=True)
+
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.out, args.concrete, args.split_seed, args.context_seed, args.synthetic_seed)
     elif args.command == "cache":
         build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
+    elif args.command == "lengths":
+        from .export import scan_lengths
+
+        scan_lengths(args.prepared, args.model, args.out)
     elif args.command == "export":
         from .export import export_training
 
@@ -66,6 +101,23 @@ def main():
         from .train import train
 
         train(args)
+
+    elif args.command == "checkpoint":
+        from .checkpoint import export_checkpoint
+
+        export_checkpoint(args.run, args.step, args.verl, args.out)
+    elif args.command == "evaluate":
+        from .evaluate import evaluate
+
+        evaluate(args)
+    elif args.command == "diagnose":
+        from .evaluate import diagnose
+
+        diagnose(args)
+    elif args.command == "compare":
+        from .evaluate import compare
+
+        compare(args.reference, args.candidate, args.out)
 
 
 def add_artifact_args(command):

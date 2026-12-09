@@ -8,7 +8,6 @@ PROTOCOL_VERSION = "two-decimal-v1"
 PREFIX = re.compile(r"^\s*(-?[0-9]+\.[0-9]{2})")
 COMPLETE = re.compile(r"-?[0-9]+(?:\.[0-9])?")
 CENT = Decimal("0.01")
-COMPLETE_STATUSES = {"numeric_stop", "eos", "invalid_text", "length", "out_of_range"}
 
 
 @dataclass(frozen=True)
