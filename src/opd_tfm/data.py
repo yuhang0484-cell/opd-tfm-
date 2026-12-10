@@ -1,16 +1,18 @@
-"""Build duplicate-safe Concrete splits and nested, ordered shared contexts."""
+"""Build duplicate-safe splits and a shared, ordered training schedule."""
 
 import csv
 import random
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .artifacts import file_hash, new_artifact, object_hash, read_json, read_rows, verify_hash, write_json, write_rows
 
-SPLIT_VERSION = "grouped-v1"
+SPLIT_VERSION = "grouped-v2"
 QUERIES = ("adapt", "val", "test")
-COUNTS = {"pool": 128, "adapt": 512, "val": 128, "test": 262}
+COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test": 150}
+CONTEXT_SIZE = 100
 CONCRETE_COLUMNS = ("cement", "slag", "ash", "water", "sp", "coarse", "fine", "age")
 UCI_HEADER_PREFIXES = (
     "cement", "blast furnace slag", "fly ash", "water", "superplasticizer",
@@ -84,7 +86,8 @@ def split_rows(rows, seed):
     return splits
 
 
-def prepare(destination, source, split_seed, context_seed, synthetic_seed):
+def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
+            context_size=CONTEXT_SIZE, rounds=25, queries_per_round=16, query_seed=47):
     if source is None:
         dataset, columns = "synthetic", ("x", "noise")
         raw = list(synthetic_table(synthetic_seed))
@@ -102,16 +105,35 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed):
         *features, target = map(number, record)
         rows.append({"row_id": f"{dataset}:{index:04d}", "features": features, "target": target})
     splits = split_rows(rows, split_seed)
-    pool = splits["pool"]
-    random.Random(context_seed).shuffle(pool)
-    if len(pool) < 64 or any(not splits[name] for name in QUERIES):
-        raise ValueError("Feature groups prevent building the required contexts and splits")
+    train_pool = [row["row_id"] for row in splits["train_pool"]]
+    test_pool = [row["row_id"] for row in splits["test_pool"]]
+    if not CONTEXT_SIZE <= context_size < len(train_pool) or context_size > len(test_pool):
+        raise ValueError("Context size must be at least 100 and fit both pools with room to resample training examples")
+    if not 0 < queries_per_round <= len(splits["adapt"]) or rounds < 1:
+        raise ValueError("Require positive rounds and a batch size within the adaptation split")
+    if not splits["val"] or not splits["test"]:
+        raise ValueError("Feature groups prevent building the required query splits")
+    query_order = [row["row_id"] for row in splits["adapt"]]
+    random.Random(query_seed).shuffle(query_order)
+    context_rng = random.Random(context_seed)
+
+    def draw_examples(pool):
+        return context_rng.sample(pool, len(pool))[:context_size]
+
+    schedule = {
+        "context_size": context_size, "queries_per_round": queries_per_round, "query_seed": query_seed,
+        "evaluation": {"val": draw_examples(train_pool), "test": draw_examples(test_pool)},
+        "rounds": [{
+            "example_ids": draw_examples(train_pool),
+            "query_ids": [query_order[i % len(query_order)]
+                          for i in range(index * queries_per_round, (index + 1) * queries_per_round)],
+        } for index in range(rounds)],
+    }
 
     with new_artifact(destination) as root:
-        for name, examples in (("full", pool), ("64", pool[:64])):
-            context = {"columns": columns, "examples": examples}
-            context["context_id"] = object_hash(context)
-            write_json(root / f"context/{name}.json", context)
+        for pool in ("train_pool", "test_pool"):
+            write_rows(root / f"context/{pool}.jsonl", splits[pool])
+        write_json(root / "schedule.json", schedule)
         for split in QUERIES:
             part = splits[split]
             write_rows(root / f"queries/{split}.jsonl", (
@@ -123,6 +145,7 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed):
                 ))
         write_json(root / "manifest.json", {
             "dataset": dataset, "dataset_sha256": source_hash, "version": SPLIT_VERSION,
+            "columns": columns,
             "split_seed": split_seed, "context_seed": context_seed,
             "synthetic_seed": synthetic_seed if source is None else None,
             "counts": {name: len(part) for name, part in splits.items()},
@@ -135,12 +158,73 @@ def prepared_file(root, manifest, relative):
     return verify_hash(root, relative, manifest["files"][relative])
 
 
-def load_prepared(root, tier):
+@dataclass
+class PreparedData:
+    manifest: dict
+    tier: str
+    queries: dict
+    contexts: dict
+    evaluation: dict
+    rounds: list
+    schedule: dict | None = None
+
+    def examples(self, split):
+        """Yield the ordered (context, query, round) inputs for a split."""
+        if split == "adapt" and self.schedule is not None:
+            queries = {row["row_id"]: row for row in self.queries[split]}
+            for index, (context_id, ids) in enumerate(self.rounds, 1):
+                for row_id in ids:
+                    yield self.contexts[context_id], queries[row_id], index
+        else:
+            context = self.contexts[self.evaluation["val" if split == "adapt" else split]]
+            for row in self.queries[split]:
+                yield context, row, None
+
+
+def load_prepared(root, tier=None):
     root = Path(root)
     manifest = read_json(root / "manifest.json")
-    context = read_json(prepared_file(root, manifest, f"context/{tier}.json"))
-    content = {key: context[key] for key in ("columns", "examples")}
-    if object_hash(content) != context["context_id"]:
-        raise ValueError("Invalid context_id")
     queries = {split: read_rows(prepared_file(root, manifest, f"queries/{split}.jsonl")) for split in QUERIES}
-    return manifest, context, queries
+    if manifest["version"] == "grouped-v1":
+        tier = "full" if tier is None else tier
+        if tier not in {"full", "64"}:
+            raise ValueError("Legacy prepared data has only the full and 64 tiers")
+        context = read_json(prepared_file(root, manifest, f"context/{tier}.json"))
+        content = {key: context[key] for key in ("columns", "examples")}
+        context_id = context["context_id"]
+        if object_hash(content) != context_id:
+            raise ValueError("Invalid context_id")
+        return PreparedData(manifest, tier, queries, {context_id: context}, {"val": context_id, "test": context_id}, [])
+    if manifest["version"] != SPLIT_VERSION:
+        raise ValueError(f"Unsupported prepared data version: {manifest['version']}")
+
+    plan = read_json(prepared_file(root, manifest, "schedule.json"))
+    size = plan["context_size"]
+    if tier is not None and tier != str(size):
+        raise ValueError(f"Prepared schedule uses {size} examples per context, not tier {tier}")
+    pools = {name: {row["row_id"]: row for row in read_rows(prepared_file(root, manifest, f"context/{name}.jsonl"))}
+             for name in ("train_pool", "test_pool")}
+    contexts = {}
+
+    def add_context(pool, ids):
+        if len(ids) != size or len(set(ids)) != size or not set(ids) <= pools[pool].keys():
+            raise ValueError(f"Invalid ordered examples for {pool}")
+        context = {"columns": manifest["columns"], "examples": [pools[pool][row_id] for row_id in ids]}
+        context_id = object_hash(context)
+        contexts[context_id] = dict(context, context_id=context_id)
+        return context_id
+
+    evaluation = {split: add_context("test_pool" if split == "test" else "train_pool", plan["evaluation"][split])
+                  for split in ("val", "test")}
+    adapt_ids = {row["row_id"] for row in queries["adapt"]}
+    rounds = []
+    for batch in plan["rounds"]:
+        ids = batch["query_ids"]
+        if len(ids) != plan["queries_per_round"] or len(set(ids)) != len(ids) or not set(ids) <= adapt_ids:
+            raise ValueError("Invalid ordered adaptation queries in schedule")
+        rounds.append((add_context("train_pool", batch["example_ids"]), ids))
+    if not rounds:
+        raise ValueError("Prepared schedule has no training rounds")
+    schedule = {"sha256": manifest["files"]["schedule.json"], "rounds": len(rounds),
+                "queries_per_round": plan["queries_per_round"], "evaluation_contexts": evaluation}
+    return PreparedData(manifest, str(size), queries, contexts, evaluation, rounds, schedule)

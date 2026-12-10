@@ -36,8 +36,9 @@ def export_checkpoint(run, step, verl, destination):
                 raise ValueError("Saved LoRA adapter rank or alpha differs from the run")
         data = meta["export"]
         write_json(output / "checkpoint.json", {
-            **{name: data[name] for name in ("context_id", "cache_sha256", "prepared_sha256",
+            **{name: data[name] for name in ("cache_sha256", "prepared_sha256",
                                              "model_fingerprints", "template", "numeric_protocol")},
+            **({"schedule": data["schedule"]} if "schedule" in data else {"context_id": data["context_id"]}),
             "run_sha256": file_hash(run / "run.json"), "step": step, "method": meta["method"],
             "mode": meta["mode"], "training_seed": meta["training_seed"],
             "weights": {str(path.relative_to(weights)): file_hash(path)

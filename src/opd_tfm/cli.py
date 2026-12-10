@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from .data import prepare
+from .data import CONTEXT_SIZE, prepare
 from .teacher import build_cache
 
 
@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(prog="opd")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    data = commands.add_parser("prepare", help="prepare immutable splits and nested contexts")
+    data = commands.add_parser("prepare", help="prepare immutable splits and a shared context schedule")
     source = data.add_mutually_exclusive_group(required=True)
     source.add_argument("--concrete", type=Path)
     source.add_argument("--synthetic", action="store_true")
@@ -19,16 +19,20 @@ def main():
     data.add_argument("--split-seed", type=int, default=42)
     data.add_argument("--context-seed", type=int, default=43)
     data.add_argument("--synthetic-seed", type=int, default=44)
+    data.add_argument("--query-seed", type=int, default=47)
+    data.add_argument("--context-size", type=int, default=CONTEXT_SIZE)
+    data.add_argument("--rounds", type=int, default=25)
+    data.add_argument("--queries-per-round", type=int, default=16)
 
-    teacher = commands.add_parser("cache", help="fit the frozen teacher on one context and cache means")
+    teacher = commands.add_parser("cache", help="fit the teacher on each context and cache its predictions")
     teacher.add_argument("--prepared", type=Path, required=True)
-    teacher.add_argument("--tier", choices=("full", "64"), required=True)
+    teacher.add_argument("--tier", help="context size (defaults to the prepared schedule), or legacy full/64")
     teacher.add_argument("--out", type=Path, required=True)
     teacher.add_argument("--checkpoint", type=Path)
     teacher.add_argument("--device", default="cpu")
     teacher.add_argument("--seed", type=int, default=45)
 
-    lengths = commands.add_parser("lengths", help="scan both full and 64-row contexts without labels")
+    lengths = commands.add_parser("lengths", help="scan scheduled prompts without using query labels")
     for name in ("prepared", "model", "out"):
         lengths.add_argument(f"--{name}", type=Path, required=True)
 
@@ -40,7 +44,7 @@ def main():
 
     training = commands.add_parser("train", help="run the pinned veRL SFT or GRPO trainer")
     training.add_argument("--method", choices=("sft", "grpo"), required=True)
-    training.add_argument("--profile", choices=("smoke", "main", "no-std", "k8"), default="smoke")
+    training.add_argument("--profile", choices=("smoke", "main", "no-std", "k8"))
     training.add_argument("--mode", choices=("full", "lora"), default="full")
     for name in ("data", "model", "verl", "out"):
         training.add_argument(f"--{name}", type=Path, required=True)
@@ -86,7 +90,9 @@ def main():
 
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare(args.out, args.concrete, args.split_seed, args.context_seed, args.synthetic_seed)
+        prepare(args.out, args.concrete, args.split_seed, args.context_seed, args.synthetic_seed,
+                context_size=args.context_size, rounds=args.rounds, queries_per_round=args.queries_per_round,
+                query_seed=args.query_seed)
     elif args.command == "cache":
         build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
     elif args.command == "lengths":
@@ -122,5 +128,5 @@ def main():
 
 def add_artifact_args(command):
     command.add_argument("--prepared", type=Path, required=True)
-    command.add_argument("--tier", choices=("full", "64"), required=True)
+    command.add_argument("--tier", help="context size (defaults to the prepared schedule), or legacy full/64")
     command.add_argument("--cache", type=Path, required=True)

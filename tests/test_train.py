@@ -41,3 +41,20 @@ class TrainTests(unittest.TestCase):
                     args.method = method
                     _, _, full, _ = make_plan(args, manifest)
                     self.assertFalse(any("model_dtype=" in override for override in full))
+
+            manifest["schedule"] = {"queries_per_round": 16, "rounds": 25}
+            for method, shuffle in (("sft", "+data.shuffle=false"), ("grpo", "data.shuffle=false")):
+                with self.subTest(scheduled_method=method):
+                    args.method = method
+                    args.profile = None
+                    _, _, ordered, _ = make_plan(args, manifest)
+                    self.assertIn(shuffle, ordered)
+                    self.assertIn("trainer.total_epochs=1", ordered)
+                    self.assertIn("data.train_batch_size=16", ordered)
+                    self.assertIn("trainer.total_training_steps=25", ordered)
+            args.steps = 26
+            with self.assertRaisesRegex(ValueError, "prepared context schedule"):
+                make_plan(args, manifest)
+            args.steps, args.profile = 25, "smoke"
+            with self.assertRaisesRegex(ValueError, "prepared context schedule"):
+                make_plan(args, manifest)

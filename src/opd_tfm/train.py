@@ -29,14 +29,18 @@ def hydra_value(value):
 
 
 def make_plan(args, manifest):
-    profile = read_json(ROOT / "configs/profiles.json")[args.profile]
+    schedule = manifest.get("schedule")
+    profile_name = args.profile or ("main" if schedule else "smoke")
+    profile = read_json(ROOT / "configs/profiles.json")[profile_name]
     b, k, m = (profile[key] for key in ("B", "K", "M"))
     if args.gpus < 1 or args.steps < 1 or args.save_every < 1:
         raise ValueError("GPU count, training steps and checkpoint frequency must be positive")
-    if args.profile != "smoke" and args.method == "sft" and args.profile != "main":
+    if args.method == "sft" and profile_name not in {"smoke", "main"}:
         raise ValueError("SFT supports the smoke and main profiles")
     if b > manifest["counts"]["adapt"]:
         raise ValueError("Train batch exceeds available adaptation queries")
+    if schedule is not None and (b != schedule["queries_per_round"] or args.steps > schedule["rounds"]):
+        raise ValueError("Training batch size and requested steps must fit the prepared context schedule")
     if args.method == "grpo":
         if not (b % m == 0 and (m * k) % args.gpus == 0 and (b * k) % args.gpus == 0):
             raise ValueError("GRPO requires B divisible by M and sampled minibatches divisible by actor DP")
@@ -73,9 +77,12 @@ def make_plan(args, manifest):
         "trainer.default_local_dir": out / "checkpoints",
         "trainer.n_gpus_per_node": args.gpus,
         "trainer.total_training_steps": args.steps,
-        "trainer.total_epochs": args.steps,
+        "trainer.total_epochs": 1 if schedule is not None else args.steps,
         "trainer.save_freq": args.save_every,
     }
+    if schedule is not None:
+        shuffle_key = "data.shuffle" if args.method == "grpo" else "+data.shuffle"
+        values[shuffle_key] = False
     if args.mode == "lora":
         engine = "actor_rollout_ref.actor.fsdp_config" if args.method == "grpo" else "engine"
         values[f"{engine}.model_dtype"] = "bf16"
@@ -181,10 +188,13 @@ def train(args):
         raise ValueError("The base model and tokenizer differ from the training export")
     upstream = check_verl(args.verl)
     hook = [sys.executable, str(ROOT / "integrations/install_verl_hook.py"), str(upstream)]
+    schedule = manifest.get("schedule")
+    if args.method == "grpo" or schedule is not None:
+        subprocess.run(hook + ["--check", "--method", args.method], check=True)
     if args.method == "grpo":
-        subprocess.run(hook + ["--check"], check=True)
         metadata, _ = load_cache(args.cache)
-        if metadata["predictions_sha256"] != manifest["cache_sha256"]:
+        if (metadata["predictions_sha256"] != manifest["cache_sha256"]
+                or metadata.get("schedule_sha256") != (schedule["sha256"] if schedule else None)):
             raise ValueError("GRPO cache does not match the training export")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=args.resume)

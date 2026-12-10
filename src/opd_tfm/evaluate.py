@@ -33,16 +33,22 @@ def metrics(rows):
     }
 
 
-def student_checkpoint(root, method, context, cache, model_fingerprints):
+def student_checkpoint(root, method, context, cache, model_fingerprints, schedule=None):
     root = Path(root)
     info = read_json(root / "checkpoint.json")
     matches = {
-        "method": method, "context_id": context["context_id"], "cache_sha256": cache["predictions_sha256"],
+        "method": method, "cache_sha256": cache["predictions_sha256"],
         "model_fingerprints": model_fingerprints, "prepared_sha256": cache["prepared_sha256"],
         "template": TEMPLATE_VERSION, "numeric_protocol": PROTOCOL_VERSION,
     }
+    if schedule is None:
+        matches["context_id"] = context["context_id"]
+    else:
+        if context["context_id"] not in schedule["evaluation_contexts"].values():
+            raise ValueError("Evaluation context is outside the prepared schedule")
+        matches["schedule"] = schedule
     for field, expected in matches.items():
-        if info[field] != expected:
+        if info.get(field) != expected:
             raise ValueError(f"Saved checkpoint does not match this evaluation: {field}")
     weights = root / "weights"
     for name, digest in info["weights"].items():
@@ -114,12 +120,14 @@ def build_generator(base_model, weights, adapter, device, domain, temperature=0.
 
 
 def evaluate(args):
-    manifest, context, queries = load_prepared(args.prepared, args.tier)
-    cache_meta, cache = match_cache(args.prepared, context, queries, args.cache)
+    data = load_prepared(args.prepared, args.tier)
+    manifest = data.manifest
+    context = data.contexts[data.evaluation[args.split]]
+    cache_meta, cache = match_cache(args.prepared, data, args.cache)
     root = Path(args.prepared)
     truth_path = prepared_file(root, manifest, f"truth/{args.split}.jsonl")
     truth = {row["row_id"]: float(row["true_target"]) for row in read_rows(truth_path)}
-    rows = queries[args.split]
+    rows = data.queries[args.split]
     if set(truth) != {row["row_id"] for row in rows}:
         raise ValueError("Evaluation truth does not match the query rows")
 
@@ -141,7 +149,8 @@ def evaluate(args):
         if args.method in {"sft", "grpo"}:
             if args.checkpoint is None:
                 raise ValueError("SFT or GRPO evaluation requires its exported checkpoint")
-            weights, checkpoint = student_checkpoint(args.checkpoint, args.method, context, cache_meta, identity)
+            weights, checkpoint = student_checkpoint(args.checkpoint, args.method, context, cache_meta, identity,
+                                                     data.schedule)
             if checkpoint["mode"] == "lora":
                 adapter = weights / "lora_adapter"
         generate = build_generator(args.model, weights, adapter, args.device, domain)
@@ -168,7 +177,7 @@ def evaluate(args):
         write_rows(output / "predictions.jsonl", records)
         write_json(output / "metrics.json", metrics(records))
         write_json(output / "manifest.json", {
-            "run_id": args.out.name, "method": args.method, "split": args.split, "tier": args.tier,
+            "run_id": args.out.name, "method": args.method, "split": args.split, "tier": data.tier,
             "context_id": context["context_id"], "context_size": len(context["examples"]),
             "prepared_sha256": cache_meta["prepared_sha256"], "cache_sha256": cache_meta["predictions_sha256"],
             "predictions_sha256": file_hash(output / "predictions.jsonl"), "truth_sha256": file_hash(truth_path),
@@ -219,9 +228,12 @@ def compare(reference, candidate, destination):
     if same_context and left["cache_sha256"] != right["cache_sha256"]:
         raise ValueError("Same-context comparisons require the same teacher cache")
     if left["checkpoint"] and right["checkpoint"]:
-        for key in ("mode", "training_seed"):
-            if left["checkpoint"][key] != right["checkpoint"][key]:
+        for key in ("mode", "training_seed", "schedule"):
+            if left["checkpoint"].get(key) != right["checkpoint"].get(key):
                 raise ValueError(f"Paired trained checkpoints differ on {key}")
+        if (left["checkpoint"].get("schedule") and left["method"] != right["method"]
+                and left["checkpoint"]["step"] != right["checkpoint"]["step"]):
+            raise ValueError("Paired SFT and GRPO need the same number of completed schedule rounds")
     paired = pair_rows(left_rows, right_rows)
     left_metrics, right_metrics = metrics(left_rows), metrics(right_rows)
     with new_artifact(destination) as out:
@@ -241,15 +253,16 @@ def diagnose(args):
 
     if args.samples < 2 or not 0 < args.temperature <= 2:
         raise ValueError("Sampling diagnostics need at least two candidates and a positive temperature")
-    manifest, context, queries = load_prepared(args.prepared, args.tier)
-    cache_meta, cache = match_cache(args.prepared, context, queries, args.cache)
-    domain = domain_for(manifest["dataset"])
+    data = load_prepared(args.prepared, args.tier)
+    context = data.contexts[data.evaluation["val"]]
+    cache_meta, cache = match_cache(args.prepared, data, args.cache)
+    domain = domain_for(data.manifest["dataset"])
     fingerprints = model_identity(args.model)
     torch.manual_seed(args.seed)
     generate = build_generator(args.model, args.model, None, args.device, domain, args.temperature)
     records, variances, distinct = [], [], []
     context_id = context["context_id"]
-    for row in queries["val"]:
+    for row in data.queries["val"]:
         row_id = row["row_id"]
         teacher_pred = cache[context_id, row_id]["teacher_pred"]
         messages = render_prompt(context, row)

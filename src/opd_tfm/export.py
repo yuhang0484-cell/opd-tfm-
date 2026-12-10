@@ -4,14 +4,14 @@ import math
 from pathlib import Path
 
 from .artifacts import file_hash, new_artifact, object_hash, read_json, verify_hash, write_json
-from .data import load_prepared
+from .data import QUERIES, load_prepared
 from .numeric import PROTOCOL_VERSION, domain_for, round_display
 from .prompt import TEMPLATE_VERSION, prompt_ids, render_prompt
 from .teacher import match_cache
 
 RESPONSE_TOKENS = 16
 MODEL_WINDOW = 32768
-EXPORT_VERSION = "training-data-v1"
+EXPORT_VERSION = "training-data-v2"
 
 
 def load_tokenizer(model):
@@ -55,34 +55,41 @@ def scan_lengths(prepared, model, destination):
     identity = tokenizer_identity(model)
     tokenizer = load_tokenizer(model)
     summaries = {}
-    for tier in ("full", "64"):
-        _, context, queries = load_prepared(prepared, tier)
+    version = read_json(Path(prepared) / "manifest.json")["version"]
+    for tier in (("full", "64") if version == "grouped-v1" else (None,)):
+        data = load_prepared(prepared, tier)
         lengths = {}
-        for split, rows in queries.items():
+        for split in QUERIES:
             values = []
-            for row in rows:
+            for context, row, _ in data.examples(split):
                 size = len(prompt_ids(tokenizer, render_prompt(context, row)))
                 if size + RESPONSE_TOKENS > MODEL_WINDOW:
                     raise ValueError(f"context={context['context_id']} row={row['row_id']} prompt_tokens={size}")
                 values.append(size)
             lengths[split] = length_summary(values)
-        summaries[tier] = {"context_id": context["context_id"], "context_size": len(context["examples"]),
-                           "token_lengths": lengths}
+        context = data.contexts[data.evaluation["val"]]
+        summary = {"context_size": len(context["examples"]), "token_lengths": lengths}
+        if data.schedule is None:
+            summary["context_id"] = context["context_id"]
+        else:
+            summary["schedule"] = data.schedule
+        summaries[data.tier] = summary
     with new_artifact(destination) as out:
         write_json(out / "lengths.json", {"template": TEMPLATE_VERSION, "tokenizer": identity,
                                          "prepared_sha256": file_hash(Path(prepared) / "manifest.json"),
                                          "model_window": MODEL_WINDOW, "response_limit": RESPONSE_TOKENS,
                                          "tiers": summaries})
 
-def make_examples(context, queries, cache, dataset, tokenizer, prompt_limit):
+def make_examples(data, cache, tokenizer, prompt_limit):
+    dataset = data.manifest["dataset"]
     domain = domain_for(dataset)
     eos = tokenizer.eos_token_id
     if not isinstance(eos, int):
         raise ValueError("The Qwen tokenizer must define an EOS token ID")
     rl, sft, lengths, totals = {}, {}, {}, []
-    for split, rows in queries.items():
+    for split in QUERIES:
         rl[split], sft[split], lengths[split] = [], [], []
-        for row in rows:
+        for context, row, round_number in data.examples(split):
             key = (context["context_id"], row["row_id"])
             messages = render_prompt(context, row)
             ids = prompt_ids(tokenizer, messages)
@@ -93,6 +100,8 @@ def make_examples(context, queries, cache, dataset, tokenizer, prompt_limit):
             if split == "test":
                 continue
             extra = {"context_id": key[0], "row_id": key[1], "split": split, "prompt_sha256": object_hash(ids)}
+            if round_number is not None:
+                extra["round"] = round_number
             rl[split].append({
                 "data_source": dataset, "prompt": messages, "extra_info": extra,
                 "reward_model": {"ground_truth": ""},
@@ -107,7 +116,7 @@ def make_examples(context, queries, cache, dataset, tokenizer, prompt_limit):
             if len(completion) > RESPONSE_TOKENS or len(ids) + len(completion) > MODEL_WINDOW:
                 raise ValueError(f"SFT sequence exceeded its budget for {key}")
             totals.append(size + len(completion))
-            sft[split].append({"input_ids": ids + completion, "prompt_length": size, "row_id": key[1]})
+            sft[split].append({"input_ids": ids + completion, "prompt_length": size, **extra})
     return rl, sft, {split: length_summary(seq) for split, seq in lengths.items()}, max(totals)
 
 
@@ -115,35 +124,41 @@ def export_training(prepared, tier, cache_dir, model, destination, max_prompt_le
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    manifest, context, queries = load_prepared(prepared, tier)
-    meta, cache = match_cache(prepared, context, queries, cache_dir)
+    data = load_prepared(prepared, tier)
+    meta, cache = match_cache(prepared, data, cache_dir)
     identity = model_identity(model)
     tokenizer = load_tokenizer(model)
     upper = MODEL_WINDOW - RESPONSE_TOKENS
     limit = upper if max_prompt_length is None else max_prompt_length
     if not 0 < limit <= upper:
         raise ValueError(f"Prompt limit must be between 1 and {upper}")
-    rl, sft, lengths, sft_max = make_examples(context, queries, cache, manifest["dataset"], tokenizer, limit)
+    rl, sft, lengths, sft_max = make_examples(data, cache, tokenizer, limit)
     with new_artifact(destination) as root:
         for method, records in (("grpo", rl), ("sft", sft)):
             for split in ("adapt", "val"):
                 pq.write_table(pa.Table.from_pylist(records[split]), root / f"{method}-{split}.parquet")
-        write_json(root / "manifest.json", {
+        context = data.contexts[data.evaluation["val"]]
+        manifest = {
             "version": EXPORT_VERSION, "template": TEMPLATE_VERSION, "numeric_protocol": PROTOCOL_VERSION,
-            "dataset": manifest["dataset"], "prepared_sha256": meta["prepared_sha256"],
-            "context_id": context["context_id"], "tier": tier, "context_size": len(context["examples"]),
+            "dataset": data.manifest["dataset"], "prepared_sha256": meta["prepared_sha256"],
+            "tier": data.tier, "context_size": len(context["examples"]),
             "cache_sha256": meta["predictions_sha256"], "teacher": meta["teacher"],
-            "counts": manifest["counts"], "model_fingerprints": identity, "token_lengths": lengths,
+            "counts": data.manifest["counts"], "model_fingerprints": identity, "token_lengths": lengths,
             "prompt_limit": max(v["max"] for v in lengths.values()) if max_prompt_length is None else limit,
             "response_limit": RESPONSE_TOKENS, "sft_max": sft_max,
             "files": {path.name: file_hash(path) for path in sorted(root.glob("*.parquet"))},
-        })
+        }
+        if data.schedule is None:
+            manifest["context_id"] = context["context_id"]
+        else:
+            manifest["schedule"] = data.schedule
+        write_json(root / "manifest.json", manifest)
 
 
 def read_export(root):
     manifest = read_json(root / "manifest.json")
-    versions = (manifest["version"], manifest["template"], manifest["numeric_protocol"])
-    if versions != (EXPORT_VERSION, TEMPLATE_VERSION, PROTOCOL_VERSION):
+    versions = (manifest["template"], manifest["numeric_protocol"])
+    if manifest["version"] not in {"training-data-v1", EXPORT_VERSION} or versions != (TEMPLATE_VERSION, PROTOCOL_VERSION):
         raise ValueError("Training export is incompatible with the current template or numeric protocol")
     for name, digest in manifest["files"].items():
         verify_hash(root, name, digest)

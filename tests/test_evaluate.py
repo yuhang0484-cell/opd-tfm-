@@ -4,9 +4,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from opd_tfm.artifacts import read_json, read_rows
-from opd_tfm.data import prepare
-from opd_tfm.evaluate import compare, evaluate, metrics, pair_rows
+from opd_tfm.artifacts import read_json, read_rows, write_json
+from opd_tfm.data import load_prepared, prepare
+from opd_tfm.evaluate import compare, evaluate, metrics, pair_rows, student_checkpoint
+from opd_tfm.numeric import PROTOCOL_VERSION
+from opd_tfm.prompt import TEMPLATE_VERSION
 from opd_tfm.teacher import build_cache
 
 
@@ -14,25 +16,44 @@ class EvaluationTests(unittest.TestCase):
     def test_local_paired_baselines_cover_every_validation_row(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            prepare(root / "prepared", None, 42, 43, 44)
-            build_cache(root / "prepared", "64", root / "teacher", None, "cpu", 45)
-            args = SimpleNamespace(prepared=root / "prepared", cache=root / "teacher", tier="64",
+            prepare(root / "prepared", None, 42, 43, 44, rounds=2)
+            build_cache(root / "prepared", None, root / "teacher", None, "cpu", 45)
+            args = SimpleNamespace(prepared=root / "prepared", cache=root / "teacher", tier=None,
                                    split="val", model=None, checkpoint=None, method="median", out=root / "median")
             evaluate(args)
             args.method, args.out = "teacher", root / "teacher-eval"
             evaluate(args)
             compare(root / "median", root / "teacher-eval", root / "pair")
             result = read_json(root / "pair/metrics.json")
-            self.assertEqual(result["n"], 128)
+            self.assertEqual(result["n"], 100)
             self.assertLess(result["true_mae_delta"], 0)
             self.assertEqual(result["candidate_metrics"]["teacher_mae"], 0)
-            self.assertEqual(len(read_rows(root / "pair/paired.jsonl")), 128)
+            self.assertEqual(len(read_rows(root / "pair/paired.jsonl")), 100)
 
-            args.tier, args.cache, args.out = "full", root / "teacher-full", root / "teacher-full-eval"
-            build_cache(args.prepared, args.tier, args.cache, None, "cpu", 45)
+            args.split, args.out = "test", root / "test-eval"
             evaluate(args)
-            compare(root / "teacher-eval", args.out, root / "context-pair")
-            self.assertEqual(read_json(root / "context-pair/metrics.json")["n"], 128)
+            data = load_prepared(args.prepared)
+            test_rows = read_rows(args.out / "predictions.jsonl")
+            self.assertEqual(len(test_rows), 150)
+            self.assertEqual({row["context_id"] for row in test_rows}, {data.evaluation["test"]})
+            self.assertNotIn(data.evaluation["test"], {context_id for context_id, _ in data.rounds})
+
+    def test_scheduled_checkpoint_accepts_its_heldout_context_and_verifies_the_schedule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = {"predictions_sha256": "teacher", "prepared_sha256": "prepared"}
+            schedule = {"sha256": "schedule", "evaluation_contexts": {"val": "val", "test": "heldout"}}
+            write_json(root / "checkpoint.json", {
+                "method": "sft", "schedule": schedule, "weights": {}, "model_fingerprints": {},
+                "cache_sha256": "teacher", "prepared_sha256": "prepared",
+                "template": TEMPLATE_VERSION, "numeric_protocol": PROTOCOL_VERSION,
+            })
+            weights, _ = student_checkpoint(root, "sft", {"context_id": "heldout"}, cache, {}, schedule)
+            self.assertEqual(weights, root / "weights")
+            with self.assertRaisesRegex(ValueError, "outside the prepared schedule"):
+                student_checkpoint(root, "sft", {"context_id": "training"}, cache, {}, schedule)
+            with self.assertRaisesRegex(ValueError, "schedule"):
+                student_checkpoint(root, "sft", {"context_id": "heldout"}, cache, {}, dict(schedule, sha256="other"))
 
     def test_trained_comparisons_require_matching_context_and_teacher_cache(self):
         rows = [{"row_id": "a", "prediction": 1.0, "true_target": 2.0, "teacher_pred": 1.5,
@@ -40,12 +61,15 @@ class EvaluationTests(unittest.TestCase):
         reference = {
             "run_id": "sft", "method": "sft", "split": "test", "prepared_sha256": "data", "truth_sha256": "truth",
             "template": "regression-v1", "numeric_protocol": "two-decimal-v1", "model_fingerprints": {"model": "base"},
-            "checkpoint": {"mode": "lora", "training_seed": 46}, "context_id": "full", "cache_sha256": "full-cache",
+            "checkpoint": {"mode": "lora", "training_seed": 46, "schedule": {"sha256": "rounds"}, "step": 2},
+            "context_id": "test-context", "cache_sha256": "teacher-cache",
         }
         candidate = dict(reference, run_id="grpo", method="grpo")
         cases = (
             (dict(candidate, context_id="64", cache_sha256="64-cache"), "same context"),
             (dict(candidate, cache_sha256="other-cache"), "same teacher cache"),
+            (dict(candidate, checkpoint=dict(candidate["checkpoint"], schedule={"sha256": "other"})), "schedule"),
+            (dict(candidate, checkpoint=dict(candidate["checkpoint"], step=1)), "completed schedule rounds"),
             (candidate, None),
         )
         with tempfile.TemporaryDirectory() as tmp:
