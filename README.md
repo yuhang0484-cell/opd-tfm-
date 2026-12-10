@@ -22,7 +22,7 @@ opd cache --prepared data/concrete \
   --checkpoint checkpoints/tabpfn-v2-regressor.ckpt --out runs/concrete-teacher
 ```
 
-目标划分为 300 条训练示例候选、280 条适配查询、100 条验证查询、200 条测试示例候选和 150 条测试查询。同特征的多行按组分配，生成的 manifest 保存实际行数。查询文件仅含行 ID 与特征，验证及测试真值独立保存。
+Concrete 的目标划分为 300 条训练示例候选、280 条适配查询、100 条验证查询、200 条测试示例候选和 150 条测试查询。同特征的多行按组分配，生成的 manifest 保存实际行数。查询文件仅含行 ID 与特征，验证及测试真值独立保存。
 
 `schedule.json` 记录每轮抽自训练候选池的 100 条有序示例，以及同轮的 16 条有序查询。适配查询以种子 `47` 打乱一次后循环取用，跨轮重新抽示例。验证固定使用训练示例池中另抽的一组，上下文独立的正式测试从测试示例池取固定的一组。教师为每个上下文重新拟合，按 `context_id` 和 `row_id` 缓存预测。合成教师使用本地线性拟合。
 
@@ -106,6 +106,6 @@ opd export --prepared "$SMOKE_PREP" --cache "$SMOKE_CACHE" --model "$MODEL" --ou
   --candidate runs/e4-val-step25 --out runs/e4-vs-e2-val
 ```
 
-先在 `val` 上确定用于对照的轮数，再冻结配置并用 `test` 统一运行 E0–E4。`test` 自动使用登记在计划中的独立测试上下文和 150 条测试查询。SFT 与 GRPO 的配对比较校验训练计划、已完成轮数、评估上下文和教师缓存。误差差值采用候选方法减参照方法。
+先在 `val` 上确定用于对照的轮数，再冻结配置并用 `test` 统一运行 E0–E4。`test` 自动使用登记在计划中的独立测试上下文和该数据集的测试查询，Concrete 使用 150 条。SFT 与 GRPO 的配对比较校验训练计划、已完成轮数、评估上下文和教师缓存。误差差值采用候选方法减参照方法。
 
 需要预检候选分布时，在相同验证行和同一模型上用 `opd diagnose --help` 查看入口。以 0.5、0.7、0.9 分别运行，记录不同预测数、零奖励方差组占比、对教师的误差和生成 token。温度诊断使用 Transformers，实机 vLLM 的实际采样分布以 GRPO audit 为准。
