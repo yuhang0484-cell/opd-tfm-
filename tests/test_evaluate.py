@@ -38,6 +38,30 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual({row["context_id"] for row in test_rows}, {data.evaluation["test"]})
             self.assertNotIn(data.evaluation["test"], {context_id for context_id, _ in data.rounds})
 
+    def test_two_context_sizes_can_pair_only_the_same_validation_baseline_and_queries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference, candidate = root / "val-100", root / "val-128"
+            for size, destination in ((100, reference), (128, candidate)):
+                prepared, cache = root / f"prepared-{size}", root / f"teacher-{size}"
+                prepare(prepared, None, 42, 43, 44, context_size=size, rounds=1)
+                build_cache(prepared, None, cache, None, "cpu", 45)
+                evaluate(SimpleNamespace(prepared=prepared, cache=cache, tier=None, split="val",
+                                         model=None, checkpoint=None, method="teacher", out=destination))
+
+            compare(reference, candidate, root / "pair")
+            self.assertEqual(read_json(root / "pair/metrics.json")["n"], 100)
+            manifest = read_json(candidate / "manifest.json")
+            write_json(candidate / "manifest.json", dict(manifest, query_sha256="changed-features"))
+            with self.assertRaisesRegex(ValueError, "query_sha256"):
+                compare(reference, candidate, root / "query-mismatch")
+            write_json(candidate / "manifest.json", dict(manifest, method="median"))
+            with self.assertRaisesRegex(ValueError, "same validation baseline"):
+                compare(reference, candidate, root / "method-mismatch")
+            write_json(candidate / "manifest.json", dict(manifest, checkpoint={"method": "sft"}))
+            with self.assertRaisesRegex(ValueError, "same validation baseline"):
+                compare(reference, candidate, root / "trained-mismatch")
+
     def test_scheduled_checkpoint_accepts_its_heldout_context_and_verifies_the_schedule(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

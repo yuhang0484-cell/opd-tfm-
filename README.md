@@ -106,6 +106,6 @@ opd export --prepared "$SMOKE_PREP" --cache "$SMOKE_CACHE" --model "$MODEL" --ou
   --candidate runs/e4-val-step25 --out runs/e4-vs-e2-val
 ```
 
-先在 `val` 上确定用于对照的轮数，再冻结配置并用 `test` 统一运行 E0–E4。`test` 自动使用登记在计划中的独立测试上下文和该数据集的测试查询，Concrete 使用 150 条。SFT 与 GRPO 的配对比较校验训练计划、已完成轮数、评估上下文和教师缓存。误差差值采用候选方法减参照方法。
+上下文大小预检可用 `compare` 在独立计划间配对同一种验证基线。原始数据、验证查询特征和真值均通过哈希核对。先在 `val` 上确定用于对照的轮数和超参，再冻结配置并用 `test` 统一运行 E0–E4。`test` 自动使用登记在计划中的独立测试上下文和该数据集的测试查询，Concrete 使用 150 条。SFT 与 GRPO 的配对比较校验训练计划、已完成轮数、评估上下文和教师缓存。误差差值采用候选方法减参照方法。
 
 需要预检候选分布时，在相同验证行和同一模型上用 `opd diagnose --help` 查看入口。以 0.5、0.7、0.9 分别运行，记录不同预测数、零奖励方差组占比、对教师的误差和生成 token。温度诊断使用 Transformers，实机 vLLM 的实际采样分布以 GRPO audit 为准。

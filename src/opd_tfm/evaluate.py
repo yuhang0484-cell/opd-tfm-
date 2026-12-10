@@ -181,7 +181,8 @@ def evaluate(args):
         write_json(output / "metrics.json", {"target_unit": unit, **metrics(records)})
         write_json(output / "manifest.json", {
             "run_id": args.out.name, "method": args.method, "split": args.split, "tier": data.tier,
-            "dataset": dataset, "target_unit": unit,
+            "dataset": dataset, "target_unit": unit, "dataset_sha256": manifest["dataset_sha256"],
+            "query_sha256": manifest["files"][f"queries/{args.split}.jsonl"],
             "context_id": context["context_id"], "context_size": len(context["examples"]),
             "prepared_sha256": cache_meta["prepared_sha256"], "cache_sha256": cache_meta["predictions_sha256"],
             "predictions_sha256": file_hash(output / "predictions.jsonl"), "truth_sha256": file_hash(truth_path),
@@ -220,9 +221,17 @@ def pair_rows(reference, candidate):
 def compare(reference, candidate, destination):
     left, left_rows = _evaluation(reference)
     right, right_rows = _evaluation(candidate)
-    for key in ("prepared_sha256", "truth_sha256", "split", "template", "numeric_protocol"):
+    for key in ("truth_sha256", "split", "template", "numeric_protocol"):
         if left[key] != right[key]:
             raise ValueError(f"Paired evaluations differ on {key}")
+    if left["prepared_sha256"] != right["prepared_sha256"]:
+        if (left["split"] != "val" or left["method"] != right["method"]
+                or left["method"] not in {"median", "teacher", "base"}
+                or left["checkpoint"] or right["checkpoint"]):
+            raise ValueError("Different prepared plans can only pair the same validation baseline")
+        for key in ("dataset", "dataset_sha256", "query_sha256"):
+            if not left.get(key) or left[key] != right.get(key):
+                raise ValueError(f"Validation baselines differ on {key}")
     if left["model_fingerprints"] and right["model_fingerprints"]:
         if left["model_fingerprints"] != right["model_fingerprints"]:
             raise ValueError("Paired student comparisons require the same base model")
