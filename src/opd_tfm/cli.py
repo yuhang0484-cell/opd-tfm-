@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from .benchmarks import BENCHMARKS
 from .data import CONTEXT_SIZE, prepare
 from .teacher import build_cache
 
@@ -15,6 +16,8 @@ def main():
     source = data.add_mutually_exclusive_group(required=True)
     source.add_argument("--concrete", type=Path)
     source.add_argument("--synthetic", action="store_true")
+    source.add_argument("--dataset", choices=tuple(BENCHMARKS), help="select a public benchmark")
+    data.add_argument("--input", type=Path, help="raw source file for --dataset")
     data.add_argument("--out", type=Path, required=True)
     data.add_argument("--split-seed", type=int, default=42)
     data.add_argument("--context-seed", type=int, default=43)
@@ -90,9 +93,12 @@ def main():
 
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare(args.out, args.concrete, args.split_seed, args.context_seed, args.synthetic_seed,
+        if (args.dataset is None) != (args.input is None):
+            data.error("--dataset and --input must be used together")
+        prepare(args.out, args.concrete if args.dataset is None else args.input,
+                args.split_seed, args.context_seed, args.synthetic_seed,
                 context_size=args.context_size, rounds=args.rounds, queries_per_round=args.queries_per_round,
-                query_seed=args.query_seed)
+                query_seed=args.query_seed, dataset=args.dataset)
     elif args.command == "cache":
         build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
     elif args.command == "lengths":

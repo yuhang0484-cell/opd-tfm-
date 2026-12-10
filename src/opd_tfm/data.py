@@ -9,9 +9,12 @@ from pathlib import Path
 
 from .artifacts import file_hash, new_artifact, object_hash, read_json, read_rows, verify_hash, write_json, write_rows
 
+from .benchmarks import BENCHMARKS
+
 SPLIT_VERSION = "grouped-v2"
 QUERIES = ("adapt", "val", "test")
 COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test": 150}
+BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
 CONTEXT_SIZE = 100
 CONCRETE_COLUMNS = ("cement", "slag", "ash", "water", "sp", "coarse", "fine", "age")
 UCI_HEADER_PREFIXES = (
@@ -69,42 +72,90 @@ def synthetic_table(seed):
         yield (x, noise, 2.1 * x + 0.5 * noise + outlier)
 
 
-def split_rows(rows, seed):
+def feature_key(row):
+    return tuple(map(numeric_key, row["features"]))
+
+
+def split_rows(rows, seed, counts=COUNTS):
     groups = defaultdict(list)
     for row in rows:
-        groups[tuple(map(numeric_key, row["features"]))].append(row)
+        groups[feature_key(row)].append(row)
     ordered = list(groups.values())
     rng = random.Random(seed)
     rng.shuffle(ordered)
     ordered.sort(key=len, reverse=True)
-    splits = {name: [] for name in COUNTS}
+    splits = {name: [] for name in counts}
     for group in ordered:
-        split = max(COUNTS, key=lambda name: COUNTS[name] - len(splits[name]))
+        split = max(counts, key=lambda name: counts[name] - len(splits[name]))
         splits[split].extend(group)
     for part in splits.values():
         rng.shuffle(part)
     return splits
 
 
-def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
-            context_size=CONTEXT_SIZE, rounds=25, queries_per_round=16, query_seed=47):
-    if source is None:
-        dataset, columns = "synthetic", ("x", "noise")
-        raw = list(synthetic_table(synthetic_seed))
-        source_hash = object_hash(raw)
-    else:
-        source = Path(source)
-        dataset, columns = "uci-concrete-165", CONCRETE_COLUMNS
-        raw = concrete_table(source)
-        source_hash = file_hash(source)
-
-    rows = []
-    for index, record in enumerate(raw, 1):
+def normalize_records(dataset, columns, records, bounds=None):
+    lower, upper = map(Decimal, bounds) if bounds is not None else (None, None)
+    normalized = []
+    for source_id, record in records:
+        row_id = f"{dataset}:{source_id}"
         if len(record) != len(columns) + 1:
-            raise ValueError(f"Invalid column count in row {index}")
+            raise ValueError(f"Invalid column count for {row_id}")
         *features, target = map(number, record)
-        rows.append({"row_id": f"{dataset}:{index:04d}", "features": features, "target": target})
-    splits = split_rows(rows, split_seed)
+        if lower is not None and not lower <= Decimal(target) <= upper:
+            raise ValueError(f"Target outside [{lower}, {upper}] for {row_id}: {target}")
+        normalized.append({"row_id": row_id, "features": features, "target": target})
+    return normalized
+
+
+def benchmark_splits(dataset, rows, official_test, seed):
+    counts = BOSTON_COUNTS if dataset == "boston-housing" else COUNTS
+    rng = random.Random(seed)
+
+    def select(source, capacity):
+        size = sum(capacity.values())
+        if len(source) < size:
+            raise ValueError(f"{dataset} has {len(source)} eligible records, but the split requires {size}")
+        return rng.sample(source, size) if len(source) > size else source
+
+    if official_test is None:
+        return split_rows(select(rows, counts), seed, counts)
+
+    # Preserve the publisher's partition and reserve overlapping feature signatures for test.
+    test_keys = {feature_key(row) for row in official_test}
+    train = [row for row in rows if feature_key(row) not in test_keys]
+    dev_counts = {name: counts[name] for name in ("train_pool", "adapt", "val")}
+    test_counts = {name: counts[name] for name in ("test_pool", "test")}
+    return {
+        **split_rows(select(train, dev_counts), seed, dev_counts),
+        **split_rows(select(official_test, test_counts), seed, test_counts),
+    }
+
+
+def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
+            context_size=CONTEXT_SIZE, rounds=25, queries_per_round=16, query_seed=47, dataset=None):
+    if dataset is not None:
+        if source is None:
+            raise ValueError("A source file is required for the selected benchmark")
+        benchmark = BENCHMARKS[dataset]
+        source = Path(source)
+        source_hash = file_hash(source)
+        columns = benchmark.columns
+        raw, raw_test = benchmark.read(source)
+        rows = normalize_records(dataset, columns, raw, benchmark.bounds)
+        test_rows = None if raw_test is None else normalize_records(dataset, columns, raw_test, benchmark.bounds)
+        splits = benchmark_splits(dataset, rows, test_rows, split_seed)
+    else:
+        if source is None:
+            dataset, columns = "synthetic", ("x", "noise")
+            raw = list(synthetic_table(synthetic_seed))
+            source_hash = object_hash(raw)
+        else:
+            source = Path(source)
+            dataset, columns = "uci-concrete-165", CONCRETE_COLUMNS
+            source_hash = file_hash(source)
+            raw = concrete_table(source)
+        rows = normalize_records(dataset, columns, ((f"{idx:04d}", row) for idx, row in enumerate(raw, 1)))
+        splits = split_rows(rows, split_seed)
     train_pool = [row["row_id"] for row in splits["train_pool"]]
     test_pool = [row["row_id"] for row in splits["test_pool"]]
     if not CONTEXT_SIZE <= context_size < len(train_pool) or context_size > len(test_pool):
@@ -147,7 +198,7 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
             "dataset": dataset, "dataset_sha256": source_hash, "version": SPLIT_VERSION,
             "columns": columns,
             "split_seed": split_seed, "context_seed": context_seed,
-            "synthetic_seed": synthetic_seed if source is None else None,
+            "synthetic_seed": synthetic_seed if dataset == "synthetic" else None,
             "counts": {name: len(part) for name, part in splits.items()},
             "files": {str(path.relative_to(root)): file_hash(path)
                       for path in sorted(root.rglob("*")) if path.is_file()},
