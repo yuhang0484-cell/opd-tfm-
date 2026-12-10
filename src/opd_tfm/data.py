@@ -11,11 +11,12 @@ from .artifacts import file_hash, new_artifact, object_hash, read_json, read_row
 
 from .benchmarks import BENCHMARKS
 
-SPLIT_VERSION = "grouped-v2"
+SPLIT_VERSION = "grouped-v3"
 QUERIES = ("adapt", "val", "test")
 COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test": 150}
 BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
-CONTEXT_SIZE = 100
+TRAIN_CONTEXT_RANGE = (50, 150)
+EVALUATION_CONTEXT_SIZE = 100
 CONCRETE_COLUMNS = ("cement", "slag", "ash", "water", "sp", "coarse", "fine", "age")
 UCI_HEADER_PREFIXES = (
     "cement", "blast furnace slag", "fly ash", "water", "superplasticizer",
@@ -132,7 +133,7 @@ def benchmark_splits(dataset, rows, official_test, seed):
 
 
 def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
-            context_size=CONTEXT_SIZE, rounds=25, queries_per_round=16, query_seed=47, dataset=None):
+            context_size=None, rounds=25, queries_per_round=16, query_seed=47, dataset=None):
     if dataset is not None:
         if source is None:
             raise ValueError("A source file is required for the selected benchmark")
@@ -158,8 +159,13 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
         splits = split_rows(rows, split_seed)
     train_pool = [row["row_id"] for row in splits["train_pool"]]
     test_pool = [row["row_id"] for row in splits["test_pool"]]
-    if not CONTEXT_SIZE <= context_size < len(train_pool) or context_size > len(test_pool):
-        raise ValueError("Context size must be at least 100 and fit both pools with room to resample training examples")
+    evaluation_size = EVALUATION_CONTEXT_SIZE if context_size is None else context_size
+    train_range = TRAIN_CONTEXT_RANGE if context_size is None else (context_size, context_size)
+    if not TRAIN_CONTEXT_RANGE[0] <= train_range[0] <= train_range[1] <= len(train_pool):
+        raise ValueError(f"Training context range {train_range} must fit the train pool "
+                         f"({len(train_pool)} rows) with at least {TRAIN_CONTEXT_RANGE[0]} examples")
+    if not 1 <= evaluation_size <= min(len(train_pool), len(test_pool)):
+        raise ValueError(f"Evaluation context size {evaluation_size} must fit both example pools")
     if not 0 < queries_per_round <= len(splits["adapt"]) or rounds < 1:
         raise ValueError("Require positive rounds and a batch size within the adaptation split")
     if not splits["val"] or not splits["test"]:
@@ -167,15 +173,18 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
     query_order = [row["row_id"] for row in splits["adapt"]]
     random.Random(query_seed).shuffle(query_order)
     context_rng = random.Random(context_seed)
+    size_rng = random.Random(f"{dataset}:context-size:{context_seed}")
 
-    def draw_examples(pool):
-        return context_rng.sample(pool, len(pool))[:context_size]
+    def draw_examples(pool, size):
+        return context_rng.sample(pool, len(pool))[:size]
 
     schedule = {
-        "context_size": context_size, "queries_per_round": queries_per_round, "query_seed": query_seed,
-        "evaluation": {"val": draw_examples(train_pool), "test": draw_examples(test_pool)},
+        "train_context_range": train_range, "evaluation_context_size": evaluation_size,
+        "queries_per_round": queries_per_round, "query_seed": query_seed,
+        "evaluation": {"val": draw_examples(train_pool, evaluation_size),
+                       "test": draw_examples(test_pool, evaluation_size)},
         "rounds": [{
-            "example_ids": draw_examples(train_pool),
+            "example_ids": draw_examples(train_pool, size_rng.randint(*train_range)),
             "query_ids": [query_order[i % len(query_order)]
                           for i in range(index * queries_per_round, (index + 1) * queries_per_round)],
         } for index in range(rounds)],
@@ -246,36 +255,45 @@ def load_prepared(root, tier=None):
         if object_hash(content) != context_id:
             raise ValueError("Invalid context_id")
         return PreparedData(manifest, tier, queries, {context_id: context}, {"val": context_id, "test": context_id}, [])
-    if manifest["version"] != SPLIT_VERSION:
+    if manifest["version"] not in {"grouped-v2", SPLIT_VERSION}:
         raise ValueError(f"Unsupported prepared data version: {manifest['version']}")
 
     plan = read_json(prepared_file(root, manifest, "schedule.json"))
-    size = plan["context_size"]
-    if tier is not None and tier != str(size):
-        raise ValueError(f"Prepared schedule uses {size} examples per context, not tier {tier}")
+    if manifest["version"] == SPLIT_VERSION:
+        evaluation_size = plan["evaluation_context_size"]
+        train_min, train_max = plan["train_context_range"]
+    else:
+        evaluation_size = train_min = train_max = plan["context_size"]
+    if tier is not None and tier != str(evaluation_size):
+        raise ValueError(f"Prepared schedule uses {evaluation_size} evaluation examples, not tier {tier}")
     pools = {name: {row["row_id"]: row for row in read_rows(prepared_file(root, manifest, f"context/{name}.jsonl"))}
              for name in ("train_pool", "test_pool")}
     contexts = {}
 
-    def add_context(pool, ids):
-        if len(ids) != size or len(set(ids)) != size or not set(ids) <= pools[pool].keys():
+    def add_context(pool, ids, minimum, maximum):
+        example_ids = set(ids)
+        if not minimum <= len(ids) <= maximum or len(example_ids) != len(ids) or not example_ids <= pools[pool].keys():
             raise ValueError(f"Invalid ordered examples for {pool}")
         context = {"columns": manifest["columns"], "examples": [pools[pool][row_id] for row_id in ids]}
         context_id = object_hash(context)
         contexts[context_id] = dict(context, context_id=context_id)
         return context_id
 
-    evaluation = {split: add_context("test_pool" if split == "test" else "train_pool", plan["evaluation"][split])
-                  for split in ("val", "test")}
+    evaluation = {
+        split: add_context(pool, plan["evaluation"][split], evaluation_size, evaluation_size)
+        for split, pool in (("val", "train_pool"), ("test", "test_pool"))
+    }
     adapt_ids = {row["row_id"] for row in queries["adapt"]}
     rounds = []
     for batch in plan["rounds"]:
         ids = batch["query_ids"]
         if len(ids) != plan["queries_per_round"] or len(set(ids)) != len(ids) or not set(ids) <= adapt_ids:
             raise ValueError("Invalid ordered adaptation queries in schedule")
-        rounds.append((add_context("train_pool", batch["example_ids"]), ids))
+        rounds.append((add_context("train_pool", batch["example_ids"], train_min, train_max), ids))
     if not rounds:
         raise ValueError("Prepared schedule has no training rounds")
     schedule = {"sha256": manifest["files"]["schedule.json"], "rounds": len(rounds),
                 "queries_per_round": plan["queries_per_round"], "evaluation_contexts": evaluation}
-    return PreparedData(manifest, str(size), queries, contexts, evaluation, rounds, schedule)
+    if manifest["version"] == SPLIT_VERSION:
+        schedule.update(train_context_range=[train_min, train_max], evaluation_context_size=evaluation_size)
+    return PreparedData(manifest, str(evaluation_size), queries, contexts, evaluation, rounds, schedule)

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from .benchmarks import BENCHMARKS
-from .data import CONTEXT_SIZE, prepare
+from .data import EVALUATION_CONTEXT_SIZE, TRAIN_CONTEXT_RANGE, prepare
 from .teacher import build_cache
 
 
@@ -23,13 +23,17 @@ def main():
     data.add_argument("--context-seed", type=int, default=43)
     data.add_argument("--synthetic-seed", type=int, default=44)
     data.add_argument("--query-seed", type=int, default=47)
-    data.add_argument("--context-size", type=int, default=CONTEXT_SIZE)
+    data.add_argument("--context-size", type=int, help=(
+        "set a fixed context size for training and evaluation; defaults to "
+        f"{TRAIN_CONTEXT_RANGE[0]}–{TRAIN_CONTEXT_RANGE[1]} per training round "
+        f"and {EVALUATION_CONTEXT_SIZE} for evaluation"
+    ))
     data.add_argument("--rounds", type=int, default=25)
     data.add_argument("--queries-per-round", type=int, default=16)
 
     teacher = commands.add_parser("cache", help="fit the teacher on each context and cache its predictions")
     teacher.add_argument("--prepared", type=Path, required=True)
-    teacher.add_argument("--tier", help="context size (defaults to the prepared schedule), or legacy full/64")
+    teacher.add_argument("--tier", help="evaluation context size (inferred from the schedule), or legacy full/64")
     teacher.add_argument("--out", type=Path, required=True)
     teacher.add_argument("--checkpoint", type=Path)
     teacher.add_argument("--device", default="cpu")
@@ -134,5 +138,5 @@ def main():
 
 def add_artifact_args(command):
     command.add_argument("--prepared", type=Path, required=True)
-    command.add_argument("--tier", help="context size (defaults to the prepared schedule), or legacy full/64")
+    command.add_argument("--tier", help="evaluation context size (inferred from the schedule), or legacy full/64")
     command.add_argument("--cache", type=Path, required=True)

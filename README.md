@@ -17,16 +17,16 @@ Concrete 使用 [UCI 数据集 165](https://archive.ics.uci.edu/dataset/165/conc
 
 ```bash
 python -m pip install -e '.[concrete,teacher]'
-opd prepare --concrete data/Concrete_Data.xls --rounds 25 --out data/concrete
-opd cache --prepared data/concrete \
-  --checkpoint checkpoints/tabpfn-v2-regressor.ckpt --out runs/concrete-teacher
+opd prepare --concrete data/Concrete_Data.xls --rounds 25 --out data/concrete-random-context
+opd cache --prepared data/concrete-random-context \
+  --checkpoint checkpoints/tabpfn-v2-regressor.ckpt --out runs/concrete-random-context-teacher
 ```
 
 Concrete 的目标划分为 300 条训练示例候选、280 条适配查询、100 条验证查询、200 条测试示例候选和 150 条测试查询。同特征的多行按组分配，生成的 manifest 保存实际行数。查询文件仅含行 ID 与特征，验证及测试真值独立保存。
 
-`schedule.json` 记录每轮抽自训练候选池的 100 条有序示例，以及同轮的 16 条有序查询。适配查询以种子 `47` 打乱一次后循环取用，跨轮重新抽示例。验证固定使用训练示例池中另抽的一组，上下文独立的正式测试从测试示例池取固定的一组。教师为每个上下文重新拟合，按 `context_id` 和 `row_id` 缓存预测。合成教师使用本地线性拟合。
+`schedule.json` 为每个数据集保存可复现的上下文计划。每轮从 50–150（含端点）均匀抽取一个整数，再从训练示例池无放回抽取相应数量的有序示例。适配查询以种子 `47` 打乱一次后循环取用，默认每轮 16 条。SFT、GRPO 和教师共用这份计划。验证与测试各固定 100 条上下文，分别来自训练示例池和独立测试示例池。教师为每个上下文重新拟合，按 `context_id` 和 `row_id` 缓存预测。
 
-`--context-size 128` 可准备另一条训练计划。同种子下下一档取同一排列的更长前缀，查询保持一致。每轮示例数至少为 100。链路短跑用 `--rounds 1 --queries-per-round 4` 另建计划，`k8` 用 `--queries-per-round 8`。历史 `grouped-v1` 产物仍可按 `--tier full` 或 `--tier 64` 读取。
+使用新的目录重新执行 `prepare`、`cache` 和 `export` 即可启用随机大小。显式指定 `--context-size 100` 可生成训练和评估均为 100 条的对照计划。链路短跑用 `--rounds 1 --queries-per-round 4` 另建计划，`k8` 用 `--queries-per-round 8`。历史 `grouped-v2` 使用原有固定计划，`grouped-v1` 可按 `--tier full` 或 `--tier 64` 读取。
 
 同一训练入口也支持波士顿房价、电影片长和 DrugLib 评论满意度。数据下载、划分规则和逐数据集试跑命令见 [公开回归数据集](docs/datasets.md)。进展与验收条件见 [项目进度](docs/progress.md)。
 
@@ -36,19 +36,19 @@ Concrete 的目标划分为 300 条训练示例候选、280 条适配查询、10
 
 ```bash
 python -m pip install -e '.[export]'
-opd lengths --prepared data/concrete --model checkpoints/Qwen3-8B --out runs/concrete-lengths
+opd lengths --prepared data/concrete-random-context --model checkpoints/Qwen3-8B --out runs/concrete-random-context-lengths
 
 MODEL="$PWD/checkpoints/Qwen3-8B"
-CACHE="$PWD/runs/concrete-teacher"
-EXPORT="$PWD/runs/concrete-export"
-opd export --prepared data/concrete --cache "$CACHE" --model "$MODEL" --out "$EXPORT"
+CACHE="$PWD/runs/concrete-random-context-teacher"
+EXPORT="$PWD/runs/concrete-random-context-export"
+opd export --prepared data/concrete-random-context --cache "$CACHE" --model "$MODEL" --out "$EXPORT"
 ```
 
 导出分别写入四份 Parquet，覆盖 GRPO 与 SFT 的适配和验证行。测试集只参与长度预扫。GRPO 用行 ID 从教师缓存读取监督，SFT 用同一教师值生成最接近的合法两位小数答案，区间内按 half-up 舍入。SFT 保留与 GRPO 完全相同的前缀 token，loss mask 只覆盖回答和 EOS。
 
 ## 训练与续跑
 
-Linux 单节点、NVIDIA CUDA。先用 100 条上下文跑一次完整的 smoke 更新。正式 SFT 和 GRPO 从同一份导出读取相同顺序的轮次。
+Linux 单节点、NVIDIA CUDA。先用单轮随机上下文跑一次完整的 smoke 更新。正式 SFT 和 GRPO 从同一份导出读取相同顺序的轮次。
 
 ```bash
 git clone --branch v0.10.0 --depth 1 https://github.com/verl-project/verl.git upstream/verl
@@ -57,9 +57,9 @@ VERL="$PWD/upstream/verl"
 uv pip install --python "$VERL/.venv/bin/python" -e .
 PY="$VERL/.venv/bin/python"
 "$PY" integrations/install_verl_hook.py "$VERL"
-SMOKE_PREP="$PWD/data/concrete-smoke"
-SMOKE_CACHE="$PWD/runs/concrete-smoke-teacher"
-SMOKE_EXPORT="$PWD/runs/concrete-smoke-export"
+SMOKE_PREP="$PWD/data/concrete-random-context-smoke"
+SMOKE_CACHE="$PWD/runs/concrete-random-context-smoke-teacher"
+SMOKE_EXPORT="$PWD/runs/concrete-random-context-smoke-export"
 opd prepare --concrete data/Concrete_Data.xls --rounds 1 --queries-per-round 4 --out "$SMOKE_PREP"
 opd cache --prepared "$SMOKE_PREP" \
   --checkpoint checkpoints/tabpfn-v2-regressor.ckpt --out "$SMOKE_CACHE"
@@ -95,11 +95,11 @@ opd export --prepared "$SMOKE_PREP" --cache "$SMOKE_CACHE" --model "$MODEL" --ou
 `evaluate` 支持 `median`、`teacher`、`base`、`sft`、`grpo`。所有学生正式评估都用 Transformers 单次 greedy、相同的 Qwen tokenizer、16 token 预算和数值协议。无效输出按方案使用本档标签中位数，为全部评估行计算正式 MAE。另报有效率、有效子集 MAE、RMSE、教师 MAE 和教师两位小数量化基准。
 
 ```bash
-"$PY" -m opd_tfm evaluate --prepared data/concrete --cache "$CACHE" \
+"$PY" -m opd_tfm evaluate --prepared data/concrete-random-context --cache "$CACHE" \
   --model "$MODEL" --method base --split val --out runs/e2-val
 "$PY" -m opd_tfm checkpoint --run runs/grpo --step 25 --verl "$VERL" \
   --out runs/grpo-step25
-"$PY" -m opd_tfm evaluate --prepared data/concrete --cache "$CACHE" \
+"$PY" -m opd_tfm evaluate --prepared data/concrete-random-context --cache "$CACHE" \
   --model "$MODEL" --checkpoint runs/grpo-step25 --method grpo --split val \
   --out runs/e4-val-step25
 "$PY" -m opd_tfm compare --reference runs/e2-val \

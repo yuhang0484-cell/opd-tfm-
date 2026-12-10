@@ -39,9 +39,9 @@ OPD_RAW=data/raw/boston.txt
 # 电影用 movie-runtime 和 data/raw/movies.csv
 # 满意度用 druglib-satisfaction 和 data/raw/druglib.zip
 
-OPD_PREP="$PWD/data/$OPD_DATASET"
-OPD_CACHE="$PWD/runs/$OPD_DATASET-teacher"
-OPD_EXPORT="$PWD/runs/$OPD_DATASET-export"
+OPD_PREP="$PWD/data/$OPD_DATASET-random-context"
+OPD_CACHE="$PWD/runs/$OPD_DATASET-random-context-teacher"
+OPD_EXPORT="$PWD/runs/$OPD_DATASET-random-context-export"
 OPD_MODEL="$PWD/checkpoints/Qwen3-8B"
 
 opd prepare --dataset "$OPD_DATASET" --input "$OPD_RAW" --out "$OPD_PREP"
@@ -51,7 +51,7 @@ opd lengths --prepared "$OPD_PREP" --model "$OPD_MODEL" --out "runs/$OPD_DATASET
 opd export --prepared "$OPD_PREP" --cache "$OPD_CACHE" --model "$OPD_MODEL" --out "$OPD_EXPORT"
 ```
 
-默认计划是 25 轮，每轮 100 条共享示例和 16 条适配查询。重复数值特征只出现于一个划分。验证与测试真值单独保存。SFT 与 GRPO 共用相同示例、查询顺序和 TabPFN 均值缓存。SFT 将教师预测转换成最接近的合法两位小数答案。比如 Boston 教师预测 52.10 时，SFT 的目标为 50.00，GRPO 用缓存中的原始全精度均值计算奖励。
+默认计划是 25 轮。对每个数据集，每轮先从 50–150 均匀抽取示例数，再从训练示例池无放回抽样，并配对 16 条适配查询。验证与测试各使用固定的 100 条上下文，真值单独保存。SFT 与 GRPO 共用相同示例、查询顺序和 TabPFN 均值缓存。SFT 将教师预测转换成最接近的合法两位小数答案。比如 Boston 教师预测 52.10 时，SFT 的目标为 50.00，GRPO 用缓存中的原始全精度均值计算奖励。
 
 ## 试跑与正式对照
 
@@ -60,9 +60,9 @@ opd export --prepared "$OPD_PREP" --cache "$OPD_CACHE" --model "$OPD_MODEL" --ou
 ```bash
 OPD_VERL="$PWD/upstream/verl"
 OPD_PY="$OPD_VERL/.venv/bin/python"
-OPD_SMOKE_PREP="$PWD/data/$OPD_DATASET-smoke"
-OPD_SMOKE_CACHE="$PWD/runs/$OPD_DATASET-smoke-teacher"
-OPD_SMOKE_EXPORT="$PWD/runs/$OPD_DATASET-smoke-export"
+OPD_SMOKE_PREP="$PWD/data/$OPD_DATASET-random-context-smoke"
+OPD_SMOKE_CACHE="$PWD/runs/$OPD_DATASET-random-context-smoke-teacher"
+OPD_SMOKE_EXPORT="$PWD/runs/$OPD_DATASET-random-context-smoke-export"
 
 opd prepare --dataset "$OPD_DATASET" --input "$OPD_RAW" \
   --rounds 1 --queries-per-round 4 --out "$OPD_SMOKE_PREP"
