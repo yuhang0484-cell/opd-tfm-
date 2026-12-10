@@ -46,6 +46,8 @@ opd export --prepared data/concrete-random-context --cache "$CACHE" --model "$MO
 
 导出分别写入四份 Parquet，覆盖 GRPO 与 SFT 的适配和验证行。测试集只参与长度预扫。GRPO 用行 ID 从教师缓存读取监督，SFT 用同一教师值生成最接近的合法两位小数答案，区间内按 half-up 舍入。SFT 保留与 GRPO 完全相同的前缀 token，loss mask 只覆盖回答和 EOS。
 
+`regression-v2` 提示词要求回答首字符直接开始数值，保留两位小数，生成预算仍为 16 token。使用新版提示词时，在新目录重新运行 `export`。同一数据计划可以复用现有教师缓存。 [Concrete 配对复测](docs/progress.md#concrete-数字开头提示词配对复测)
+
 ## 训练与续跑
 
 Linux 单节点、NVIDIA CUDA。先用单轮随机上下文跑一次完整的 smoke 更新。正式 SFT 和 GRPO 从同一份导出读取相同顺序的轮次。

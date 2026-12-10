@@ -21,6 +21,19 @@
 
 固定 100 条验证集上的教师 MAE 与改动前一致，100／128 条基线仍可逐行配对。正式选参用验证集真实标签 MAE，并记录合法输出率、结束原因和 150 条上限的显存与耗时。CUDA vLLM／FSDP2 更新、checkpoint 重载和训练后学生 MAE 待训练机验收。
 
+## Concrete 数字开头提示词配对复测
+
+固定 Concrete 查询 `uci-concrete-165:0423`。150 条上下文使用 `--context-seed 116 --rounds 1 --queries-per-round 4` 的首轮示例，50 条取这组示例的有序前缀。用同一 Qwen3-8B 4-bit 权重、Apple MLX greedy 生成、现有数值 hook 和 16-token 上限分别复测两个版本。 [MLX 权重修订](https://huggingface.co/mlx-community/Qwen3-8B-4bit/tree/545dc4251c05440727734bcd94334791f6ab0192)
+
+| 提示词 | 示例数 | Prompt token | 生成 token | 结束原因 | 提取值（MPa） |
+|---|---:|---:|---:|---|---:|
+| `regression-v1` | 50 | 3,955 | 5 | `numeric_stop` | 18.12 |
+| `regression-v1` | 150 | 11,525 | 16 | `length` | — |
+| `regression-v2` | 50 | 3,987 | 5 | `numeric_stop` | 24.43 |
+| `regression-v2` | 150 | 11,557 | 5 | `numeric_stop` | 24.45 |
+
+旧提示词在 150 条时复现解释开头并用完预算。新提示词要求首字符直接开始数值，两档都在第二位小数处提前截停，保留的 token ID 与对应 log-prob 对齐。复测覆盖这一条查询的输出格式。24 项本地测试通过，Concrete 的 400 条适配和 100 条验证记录在使用原教师缓存重新导出后，SFT 与 GRPO 的 prompt token 哈希逐行一致。
+
 ## 历史固定 100 条上下文验收
 
 使用固定修订的 Qwen3-8B tokenizer 对四个数据集共 2,476 条计划内输入逐条渲染。每条包含 100 条示例以及独立查询，启用非思考模式，最长输入加 16 个生成 token 也低于 32,768 的原生窗口。

@@ -2,9 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from opd_tfm.artifacts import object_hash
+from opd_tfm.artifacts import object_hash, write_json
 from opd_tfm.data import PreparedData, load_prepared, prepare
-from opd_tfm.export import make_examples
+from opd_tfm.export import EXPORT_VERSION, RESPONSE_TOKENS, make_examples, read_export
+from opd_tfm.numeric import PROTOCOL_VERSION
 from opd_tfm.prompt import render_prompt
 from opd_tfm.teacher import build_cache, match_cache
 
@@ -26,6 +27,26 @@ class Tokenizer:
 
 
 class ExportTests(unittest.TestCase):
+    def test_concrete_instructs_a_numeric_first_character_within_the_existing_budget(self):
+        context = {"columns": ["cement"], "examples": [{"features": ["1"], "target": "10"}]}
+        query = {"features": ["2"]}
+        prompt = render_prompt(context, query, "uci-concrete-165")[0]["content"]
+        answer_instructions = prompt.split("Query mix\ncement=2\n\n")[1]
+        self.assertIn("Start your response immediately with a digit.", answer_instructions)
+        self.assertIn("two digits after the decimal point", answer_instructions)
+        self.assertIn("Do not include an explanation", answer_instructions)
+        self.assertEqual(RESPONSE_TOKENS, 16)
+
+    def test_export_from_the_previous_prompt_requires_reexport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_json(root / "manifest.json", {
+                "version": EXPORT_VERSION, "template": "regression-v1",
+                "numeric_protocol": PROTOCOL_VERSION, "files": {},
+            })
+            with self.assertRaisesRegex(ValueError, "incompatible with the current template"):
+                read_export(root)
+
     def test_sft_prefix_is_exactly_the_grpo_prompt_and_test_only_scans_lengths(self):
         tokenizer = Tokenizer()
         row = {"row_id": "row", "features": ["-1.000"]}
@@ -44,6 +65,7 @@ class ExportTests(unittest.TestCase):
                          object_hash(record["input_ids"][:record["prompt_length"]]))
         self.assertEqual(bytes(record["input_ids"][record["prompt_length"]:-1]), b"-1.01")
         self.assertEqual(record["input_ids"][-1], tokenizer.eos_token_id)
+        self.assertIn("a digit or a leading minus sign", rl["adapt"][0]["prompt"][0]["content"])
         with self.assertRaisesRegex(ValueError, "row=row prompt_tokens="):
             make_examples(data, cache, tokenizer, 10)
 

@@ -2,7 +2,7 @@
 
 from .benchmarks import BENCHMARKS
 
-TEMPLATE_VERSION = "regression-v1"
+TEMPLATE_VERSION = "regression-v2"
 CHAT_OPTIONS = {"enable_thinking": False}
 
 CONCRETE_INTRO = """Predict the concrete compressive strength at the stated testing age.
@@ -27,7 +27,7 @@ def render_prompt(context, query, dataset):
         output = "nonnegative decimal number"
     elif dataset == "synthetic":
         intro, heading = "Predict the target for the query using the labeled examples.", "Query mix"
-        output = "decimal number, which may be negative,"
+        output = "decimal number"
     else:
         benchmark = BENCHMARKS[dataset]
         if tuple(columns) != benchmark.columns:
@@ -35,11 +35,15 @@ def render_prompt(context, query, dataset):
         intro, heading = benchmark.intro, "Query record"
         lower, upper = benchmark.bounds
         output = f"decimal number between {lower} and {upper} inclusive"
+    first_character = "a digit or a leading minus sign" if dataset == "synthetic" else "a digit"
     examples = "\n".join(f"{features(row)} -> {row['target']}" for row in context["examples"])
     return [{"role": "user", "content": (
         f"{intro}\n\nLabeled examples\n{examples}\n\n"
         f"{heading}\n{features(query)}\n\n"
-        f"Return only one {output} with exactly two digits\nafter the decimal point."
+        f"Start your response immediately with {first_character}. "
+        f"Return exactly one {output} with two digits after the decimal point. "
+        "End your response after the second decimal digit. "
+        "Do not include an explanation, reasoning, labels, units, or any other text."
     )}]
 
 
