@@ -24,6 +24,7 @@ class TrainTests(unittest.TestCase):
             self.assertIn("actor_rollout_ref.rollout.n=8", k8)
             self.assertIn("actor_rollout_ref.rollout.max_model_len=7016", main)
             self.assertIn("algorithm.rollout_correction.bypass_mode=false", main)
+            self.assertIn('actor_rollout_ref.actor.fsdp_config.model_dtype="bf16"', main)
             args.gpus = 3
             with self.assertRaisesRegex(ValueError, "actor DP"):
                 make_plan(args, manifest)
@@ -32,3 +33,11 @@ class TrainTests(unittest.TestCase):
             self.assertIn("model.lora_rank=16", sft)
             self.assertIn("model.lora_alpha=32", sft)
             self.assertIn('engine.strategy="fsdp2"', sft)
+            self.assertIn('engine.model_dtype="bf16"', sft)
+
+            args.mode = "full"
+            for method in ("sft", "grpo"):
+                with self.subTest(method=method):
+                    args.method = method
+                    _, _, full, _ = make_plan(args, manifest)
+                    self.assertFalse(any("model_dtype=" in override for override in full))

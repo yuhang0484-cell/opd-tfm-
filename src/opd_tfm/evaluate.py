@@ -213,7 +213,10 @@ def compare(reference, candidate, destination):
     if left["model_fingerprints"] and right["model_fingerprints"]:
         if left["model_fingerprints"] != right["model_fingerprints"]:
             raise ValueError("Paired student comparisons require the same base model")
-    if left["context_id"] == right["context_id"] and left["cache_sha256"] != right["cache_sha256"]:
+    same_context = left["context_id"] == right["context_id"]
+    if not same_context and (left["checkpoint"] or right["checkpoint"]):
+        raise ValueError("Comparisons involving a trained checkpoint require the same context")
+    if same_context and left["cache_sha256"] != right["cache_sha256"]:
         raise ValueError("Same-context comparisons require the same teacher cache")
     if left["checkpoint"] and right["checkpoint"]:
         for key in ("mode", "training_seed"):

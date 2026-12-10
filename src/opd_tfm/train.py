@@ -76,6 +76,9 @@ def make_plan(args, manifest):
         "trainer.total_epochs": args.steps,
         "trainer.save_freq": args.save_every,
     }
+    if args.mode == "lora":
+        engine = "actor_rollout_ref.actor.fsdp_config" if args.method == "grpo" else "engine"
+        values[f"{engine}.model_dtype"] = "bf16"
     if args.method == "grpo":
         prompt_limit, response_limit = manifest["prompt_limit"], manifest["response_limit"]
         values.update({
