@@ -121,3 +121,10 @@ The two word counts describe the separate benefits and side effects review field
         "points (1–10)", ("1", "10"), read_druglib,
     ),
 }
+
+
+
+def target_unit(dataset):
+    if dataset in BENCHMARKS:
+        return BENCHMARKS[dataset].unit
+    return {"uci-concrete-165": "MPa", "synthetic": "target units"}[dataset]

@@ -52,7 +52,7 @@ class DataTests(unittest.TestCase):
                 self.assertEqual(len({ctx["context_id"] for ctx, _, _ in batch}), 1)
                 self.assertEqual(len({row["row_id"] for _, row, _ in batch}), 16)
             self.assertNotEqual(data.rounds[0][0], data.rounds[1][0])
-            prompt = render_prompt(visits[0][0], visits[0][1])[0]["content"]
+            prompt = render_prompt(visits[0][0], visits[0][1], "synthetic")[0]["content"]
             self.assertEqual(prompt.count(" -> "), 100)
             build_cache(prepared, None, teacher, None, "cpu", 45)
             _, preds = match_cache(prepared, data, teacher)

@@ -4,8 +4,9 @@ import math
 from pathlib import Path
 
 from .artifacts import file_hash, new_artifact, object_hash, read_json, verify_hash, write_json
+from .benchmarks import target_unit
 from .data import QUERIES, load_prepared
-from .numeric import PROTOCOL_VERSION, domain_for, round_display
+from .numeric import PROTOCOL_VERSION, domain_for
 from .prompt import TEMPLATE_VERSION, prompt_ids, render_prompt
 from .teacher import match_cache
 
@@ -55,14 +56,15 @@ def scan_lengths(prepared, model, destination):
     identity = tokenizer_identity(model)
     tokenizer = load_tokenizer(model)
     summaries = {}
-    version = read_json(Path(prepared) / "manifest.json")["version"]
-    for tier in (("full", "64") if version == "grouped-v1" else (None,)):
+    manifest = read_json(Path(prepared) / "manifest.json")
+    dataset = manifest["dataset"]
+    for tier in (("full", "64") if manifest["version"] == "grouped-v1" else (None,)):
         data = load_prepared(prepared, tier)
         lengths = {}
         for split in QUERIES:
             values = []
             for context, row, _ in data.examples(split):
-                size = len(prompt_ids(tokenizer, render_prompt(context, row)))
+                size = len(prompt_ids(tokenizer, render_prompt(context, row, dataset)))
                 if size + RESPONSE_TOKENS > MODEL_WINDOW:
                     raise ValueError(f"context={context['context_id']} row={row['row_id']} prompt_tokens={size}")
                 values.append(size)
@@ -75,7 +77,7 @@ def scan_lengths(prepared, model, destination):
             summary["schedule"] = data.schedule
         summaries[data.tier] = summary
     with new_artifact(destination) as out:
-        write_json(out / "lengths.json", {"template": TEMPLATE_VERSION, "tokenizer": identity,
+        write_json(out / "lengths.json", {"dataset": dataset, "template": TEMPLATE_VERSION, "tokenizer": identity,
                                          "prepared_sha256": file_hash(Path(prepared) / "manifest.json"),
                                          "model_window": MODEL_WINDOW, "response_limit": RESPONSE_TOKENS,
                                          "tiers": summaries})
@@ -91,7 +93,7 @@ def make_examples(data, cache, tokenizer, prompt_limit):
         rl[split], sft[split], lengths[split] = [], [], []
         for context, row, round_number in data.examples(split):
             key = (context["context_id"], row["row_id"])
-            messages = render_prompt(context, row)
+            messages = render_prompt(context, row, dataset)
             ids = prompt_ids(tokenizer, messages)
             size = len(ids)
             if size > prompt_limit:
@@ -106,9 +108,7 @@ def make_examples(data, cache, tokenizer, prompt_limit):
                 "data_source": dataset, "prompt": messages, "extra_info": extra,
                 "reward_model": {"ground_truth": ""},
             })
-            display = round_display(cache[key]["teacher_pred"])
-            if not domain.accept(display, "numeric_stop").display:
-                raise ValueError(f"Teacher SFT target {display} outside the numeric domain for {key}")
+            display = domain.sft_target(cache[key]["teacher_pred"])
             completion = tokenizer.encode(display, add_special_tokens=False)
             if tokenizer.decode(completion, clean_up_tokenization_spaces=False) != display or eos in completion:
                 raise ValueError(f"Completion tokenization did not round-trip for {key}")
@@ -140,7 +140,8 @@ def export_training(prepared, tier, cache_dir, model, destination, max_prompt_le
         context = data.contexts[data.evaluation["val"]]
         manifest = {
             "version": EXPORT_VERSION, "template": TEMPLATE_VERSION, "numeric_protocol": PROTOCOL_VERSION,
-            "dataset": data.manifest["dataset"], "prepared_sha256": meta["prepared_sha256"],
+            "dataset": data.manifest["dataset"], "target_unit": target_unit(data.manifest["dataset"]),
+            "prepared_sha256": meta["prepared_sha256"],
             "tier": data.tier, "context_size": len(context["examples"]),
             "cache_sha256": meta["predictions_sha256"], "teacher": meta["teacher"],
             "counts": data.manifest["counts"], "model_fingerprints": identity, "token_lengths": lengths,

@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import mean, median, variance
 
 from .artifacts import file_hash, new_artifact, read_json, read_rows, verify_hash, write_json, write_rows
+from .benchmarks import target_unit
 from .data import load_prepared, prepared_file
 from .export import MODEL_WINDOW, RESPONSE_TOKENS, load_tokenizer, model_identity
 from .numeric import PROTOCOL_VERSION, NumericResult, domain_for, finish, prefix_text, round_display, score
@@ -122,6 +123,8 @@ def build_generator(base_model, weights, adapter, device, domain, temperature=0.
 def evaluate(args):
     data = load_prepared(args.prepared, args.tier)
     manifest = data.manifest
+    dataset = manifest["dataset"]
+    unit = target_unit(dataset)
     context = data.contexts[data.evaluation[args.split]]
     cache_meta, cache = match_cache(args.prepared, data, args.cache)
     root = Path(args.prepared)
@@ -132,7 +135,7 @@ def evaluate(args):
         raise ValueError("Evaluation truth does not match the query rows")
 
     baseline = median(float(row["target"]) for row in context["examples"])
-    domain = domain_for(manifest["dataset"])
+    domain = domain_for(dataset)
     checkpoint = None
     identity = None
     if args.method in {"median", "teacher"}:
@@ -163,7 +166,7 @@ def evaluate(args):
             estimate = pred if args.method == "teacher" else baseline
             used_fallback, status, p_tokens, c_tokens, seconds = False, args.method, 0, 0, 0.0
         else:
-            result, p_tokens, c_tokens, seconds = generate(render_prompt(context, row), row_id)
+            result, p_tokens, c_tokens, seconds = generate(render_prompt(context, row, dataset), row_id)
             used_fallback = result.display is None
             estimate = baseline if used_fallback else float(result.display)
             status = result.status
@@ -175,9 +178,10 @@ def evaluate(args):
         })
     with new_artifact(args.out) as output:
         write_rows(output / "predictions.jsonl", records)
-        write_json(output / "metrics.json", metrics(records))
+        write_json(output / "metrics.json", {"target_unit": unit, **metrics(records)})
         write_json(output / "manifest.json", {
             "run_id": args.out.name, "method": args.method, "split": args.split, "tier": data.tier,
+            "dataset": dataset, "target_unit": unit,
             "context_id": context["context_id"], "context_size": len(context["examples"]),
             "prepared_sha256": cache_meta["prepared_sha256"], "cache_sha256": cache_meta["predictions_sha256"],
             "predictions_sha256": file_hash(output / "predictions.jsonl"), "truth_sha256": file_hash(truth_path),
@@ -240,6 +244,7 @@ def compare(reference, candidate, destination):
         write_rows(out / "paired.jsonl", paired)
         write_json(out / "metrics.json", {
             "n": len(paired), "reference": left["run_id"], "candidate": right["run_id"],
+            "target_unit": left.get("target_unit") or right.get("target_unit"),
             "reference_metrics": left_metrics, "candidate_metrics": right_metrics,
             "true_mae_delta": mean(row["true_abs_error_delta"] for row in paired),
             "teacher_mae_delta": mean(row["teacher_abs_error_delta"] for row in paired),
@@ -256,7 +261,8 @@ def diagnose(args):
     data = load_prepared(args.prepared, args.tier)
     context = data.contexts[data.evaluation["val"]]
     cache_meta, cache = match_cache(args.prepared, data, args.cache)
-    domain = domain_for(data.manifest["dataset"])
+    dataset = data.manifest["dataset"]
+    domain = domain_for(dataset)
     fingerprints = model_identity(args.model)
     torch.manual_seed(args.seed)
     generate = build_generator(args.model, args.model, None, args.device, domain, args.temperature)
@@ -265,7 +271,7 @@ def diagnose(args):
     for row in data.queries["val"]:
         row_id = row["row_id"]
         teacher_pred = cache[context_id, row_id]["teacher_pred"]
-        messages = render_prompt(context, row)
+        messages = render_prompt(context, row, dataset)
         group, values = [], set()
         for index in range(args.samples):
             result, p_tokens, c_tokens, seconds = generate(messages, row_id)
@@ -288,6 +294,7 @@ def diagnose(args):
         write_rows(output / "candidates.jsonl", records)
         write_json(output / "metrics.json", {
             "context_id": context_id, "cache_sha256": cache_meta["predictions_sha256"],
+            "dataset": dataset, "target_unit": target_unit(dataset),
             "model_fingerprints": fingerprints, "temperature": args.temperature, "seed": args.seed,
             "candidates_per_row": args.samples, "groups": len(variances),
             "valid_rate": len(errors) / len(records), "valid_teacher_mae": mean(errors) if errors else None,

@@ -1,6 +1,6 @@
 """The same structured context drives teacher inputs and student prompts."""
 
-from .data import CONCRETE_COLUMNS
+from .benchmarks import BENCHMARKS
 
 TEMPLATE_VERSION = "regression-v1"
 CHAT_OPTIONS = {"enable_thinking": False}
@@ -16,19 +16,29 @@ fine means fine aggregate.
 age is the testing age in days."""
 
 
-def render_prompt(context, query):
+def render_prompt(context, query, dataset):
     columns = context["columns"]
 
     def features(row):
         return " | ".join(f"{key}={value}" for key, value in zip(columns, row["features"], strict=True))
 
-    concrete = tuple(columns) == CONCRETE_COLUMNS
-    intro = CONCRETE_INTRO if concrete else "Predict the target for the query using the labeled examples."
-    output = "nonnegative decimal number" if concrete else "decimal number, which may be negative,"
+    if dataset == "uci-concrete-165":
+        intro, heading = CONCRETE_INTRO, "Query mix"
+        output = "nonnegative decimal number"
+    elif dataset == "synthetic":
+        intro, heading = "Predict the target for the query using the labeled examples.", "Query mix"
+        output = "decimal number, which may be negative,"
+    else:
+        benchmark = BENCHMARKS[dataset]
+        if tuple(columns) != benchmark.columns:
+            raise ValueError(f"Unexpected prompt feature order for {dataset}")
+        intro, heading = benchmark.intro, "Query record"
+        lower, upper = benchmark.bounds
+        output = f"decimal number between {lower} and {upper} inclusive"
     examples = "\n".join(f"{features(row)} -> {row['target']}" for row in context["examples"])
     return [{"role": "user", "content": (
         f"{intro}\n\nLabeled examples\n{examples}\n\n"
-        f"Query mix\n{features(query)}\n\n"
+        f"{heading}\n{features(query)}\n\n"
         f"Return only one {output} with exactly two digits\nafter the decimal point."
     )}]
 

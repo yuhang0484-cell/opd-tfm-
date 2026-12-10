@@ -6,6 +6,8 @@ from zipfile import ZipFile
 
 from opd_tfm.benchmarks import BENCHMARKS, MOVIE_INPUTS, read_boston, read_druglib, read_movies
 from opd_tfm.data import benchmark_splits, feature_key
+from opd_tfm.numeric import domain_for, finish, score
+from opd_tfm.prompt import render_prompt
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -54,3 +56,28 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue(all(row["row_id"].startswith("train:") for row in development))
         self.assertTrue(all(row["row_id"].startswith("test:") for row in held_out))
         self.assertTrue(set(map(feature_key, development)).isdisjoint(map(feature_key, held_out)))
+
+
+    def test_prompt_and_answer_domain_use_the_same_benchmark(self):
+        for dataset, spec in BENCHMARKS.items():
+            with self.subTest(dataset=dataset):
+                context = {"columns": spec.columns, "examples": [{"features": ["0"] * len(spec.columns), "target": "3"}]}
+                query = {"features": ["7"] * len(spec.columns), "target": "123456"}
+                prompt = render_prompt(context, query, dataset)[0]["content"]
+                self.assertIn(spec.intro, prompt)
+                self.assertIn(f"between {spec.bounds[0]} and {spec.bounds[1]} inclusive", prompt)
+                self.assertIn(" -> 3", prompt)
+                self.assertNotIn(query["target"], prompt)
+                domain = domain_for(dataset)
+                self.assertEqual(finish(spec.bounds[1] + ".00", "numeric_stop", domain).status, "numeric_stop")
+                self.assertEqual(finish("6001.00", "numeric_stop", domain).status, "out_of_range")
+
+
+    def test_boston_sft_uses_nearest_legal_answer_for_uncapped_teacher_mean(self):
+        domain = domain_for("boston-housing")
+        self.assertEqual(domain.sft_target(52.09617), "50.00")
+        self.assertEqual(domain.sft_target("12.345"), "12.35")
+        at_cap = finish("50.00", "numeric_stop", domain)
+        below = finish("49.00", "numeric_stop", domain)
+        self.assertAlmostEqual(score(at_cap, 52.09617, domain), -2.09617)
+        self.assertAlmostEqual(score(at_cap, 52.09617, domain) - score(below, 52.09617, domain), 1.0)

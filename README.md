@@ -28,7 +28,7 @@ opd cache --prepared data/concrete \
 
 `--context-size 128` 可准备另一条训练计划。同种子下下一档取同一排列的更长前缀，查询保持一致。每轮示例数至少为 100。链路短跑用 `--rounds 1 --queries-per-round 4` 另建计划，`k8` 用 `--queries-per-round 8`。历史 `grouped-v1` 产物仍可按 `--tier full` 或 `--tier 64` 读取。
 
-进展与验收条件见 [项目进度](docs/progress.md)。
+同一训练入口也支持波士顿房价、电影片长和 DrugLib 评论满意度。数据下载、划分规则和逐数据集试跑命令见 [公开回归数据集](docs/datasets.md)。进展与验收条件见 [项目进度](docs/progress.md)。
 
 ## 长度预扫与数据导出
 
@@ -44,7 +44,7 @@ EXPORT="$PWD/runs/concrete-export"
 opd export --prepared data/concrete --cache "$CACHE" --model "$MODEL" --out "$EXPORT"
 ```
 
-导出分别写入四份 Parquet，覆盖 GRPO 与 SFT 的适配和验证行。测试集只参与长度预扫。GRPO 用行 ID 从教师缓存读取监督，SFT 用同一教师值 half-up 到两位小数。SFT 保留与 GRPO 完全相同的前缀 token，loss mask 只覆盖回答和 EOS。
+导出分别写入四份 Parquet，覆盖 GRPO 与 SFT 的适配和验证行。测试集只参与长度预扫。GRPO 用行 ID 从教师缓存读取监督，SFT 用同一教师值生成最接近的合法两位小数答案，区间内按 half-up 舍入。SFT 保留与 GRPO 完全相同的前缀 token，loss mask 只覆盖回答和 EOS。
 
 ## 训练与续跑
 

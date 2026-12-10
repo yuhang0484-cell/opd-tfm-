@@ -27,7 +27,7 @@ def synthetic_predictor(features, targets):
 def teacher_predictor(dataset, checkpoint, device, seed):
     if checkpoint is None:
         if dataset != "synthetic":
-            raise ValueError("Concrete requires the local TabPFN V2 regression checkpoint")
+            raise ValueError(f"{dataset} requires the local TabPFN V2 regression checkpoint")
         def predict(features, targets, queries):
             return synthetic_predictor(features, targets)(queries)
 
@@ -41,7 +41,8 @@ def teacher_predictor(dataset, checkpoint, device, seed):
     if checkpoint.name != V2_CHECKPOINT:
         raise ValueError(f"Expected the official V2 checkpoint filename {V2_CHECKPOINT}")
     teacher = {"kind": "tabpfn-v2", "package_version": version("tabpfn"),
-               "checkpoint": checkpoint.name, "checkpoint_sha256": file_hash(checkpoint), "device": device}
+               "scikit_learn_version": version("scikit-learn"), "checkpoint": checkpoint.name,
+               "checkpoint_sha256": file_hash(checkpoint), "device": device}
     model = TabPFNRegressor.create_default_for_version(
         ModelVersion.V2, model_path=checkpoint, device=device, random_state=seed,
     )

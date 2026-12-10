@@ -39,7 +39,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(sft["test"], [])
         self.assertEqual(lengths["test"]["max"], lengths["adapt"]["max"])
         record = sft["adapt"][0]
-        self.assertEqual(rl["adapt"][0]["prompt"], render_prompt(context, row))
+        self.assertEqual(rl["adapt"][0]["prompt"], render_prompt(context, row, "synthetic"))
         self.assertEqual(rl["adapt"][0]["extra_info"]["prompt_sha256"],
                          object_hash(record["input_ids"][:record["prompt_length"]]))
         self.assertEqual(bytes(record["input_ids"][record["prompt_length"]:-1]), b"-1.01")

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from .benchmarks import BENCHMARKS
+
 PROTOCOL_VERSION = "two-decimal-v1"
 PREFIX = re.compile(r"^\s*(-?[0-9]+\.[0-9]{2})")
 COMPLETE = re.compile(r"-?[0-9]+(?:\.[0-9])?")
@@ -33,12 +35,21 @@ class Domain:
             return NumericResult(status, round_display(value))
         return NumericResult("out_of_range")
 
+    def sft_target(self, teacher_pred):
+        """Return the legal two-decimal answer minimizing absolute teacher error."""
+        value = Decimal(str(teacher_pred))
+        if not value.is_finite():
+            raise ValueError("Expected a finite teacher prediction")
+        return round_display(min(self.hi, max(self.lo, value)))
+
 
 def domain_for(dataset):
     if dataset == "synthetic":
         return Domain(Decimal("-999.99"), Decimal("999.99"))
     if dataset == "uci-concrete-165":
         return Domain(Decimal("0"), Decimal("999.99"))
+    if dataset in BENCHMARKS:
+        return Domain(*map(Decimal, BENCHMARKS[dataset].bounds))
     raise ValueError(f"Unknown dataset {dataset!r}")
 
 
