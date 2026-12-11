@@ -28,7 +28,7 @@ Concrete 的目标划分为 300 条训练示例候选、280 条适配查询、10
 
 使用新的目录重新执行 `prepare`、`cache` 和 `export` 即可启用随机大小。显式指定 `--context-size 100` 可生成训练和评估均为 100 条的对照计划。链路短跑用 `--rounds 1 --queries-per-round 4` 另建计划，`k8` 用 `--queries-per-round 8`。历史 `grouped-v2` 使用原有固定计划，`grouped-v1` 可按 `--tier full` 或 `--tier 64` 读取。
 
-同一训练入口也支持波士顿房价、电影片长和 DrugLib 评论满意度。数据下载、划分规则和逐数据集试跑命令见 [公开回归数据集](docs/datasets.md)。进展与验收条件见 [项目进度](docs/progress.md)。
+同一训练入口也支持波士顿房价、电影片长、DrugLib 评论满意度和翼型噪声。数据下载、划分规则和逐数据集试跑命令见 [公开回归数据集](docs/datasets.md)。进展与验收条件见 [项目进度](docs/progress.md)。
 
 ## 长度预扫与数据导出
 

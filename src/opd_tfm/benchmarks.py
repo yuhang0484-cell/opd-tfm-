@@ -17,6 +17,7 @@ SIDE_EFFECTS = {label: rank for rank, label in enumerate(
     ("No Side Effects", "Mild Side Effects", "Moderate Side Effects", "Severe Side Effects", "Extremely Severe Side Effects"), 1
 )}
 REVIEW_INPUTS = {"rating", "effectiveness", "sideEffects", "benefitsReview", "sideEffectsReview"}
+AIRFOIL_COLUMNS = ("frequency_hz", "attack_deg", "chord_m", "velocity_mps", "displacement_m")
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,14 @@ def read_druglib(source):
     return tuple(parts)
 
 
+def read_airfoil(source):
+    """Read the headerless UCI Airfoil Self-Noise data in its published column order."""
+    records = [line.split() for line in source.read_text(encoding="ascii").splitlines() if line.strip()]
+    if len(records) != 1503:
+        raise ValueError("Expected 1,503 records in the original UCI airfoil_self_noise.dat")
+    return [(f"{index:04d}", values) for index, values in enumerate(records, 1)], None
+
+
 BENCHMARKS = {
     "boston-housing": Benchmark(
         BOSTON_COLUMNS,
@@ -119,6 +128,14 @@ effectiveness runs from 1 (ineffective) to 5 (highly effective).
 side_effect_severity runs from 1 (none) to 5 (extremely severe).
 The two word counts describe the separate benefits and side effects review fields.""",
         "points (1–10)", ("1", "10"), read_druglib,
+    ),
+    "airfoil-noise": Benchmark(
+        AIRFOIL_COLUMNS,
+        """Predict the scaled sound pressure level of an airfoil in decibels.
+frequency_hz is the frequency. attack_deg is the angle of attack in degrees.
+chord_m is the chord length in meters. velocity_mps is the free-stream velocity in meters per second.
+displacement_m is the suction-side displacement thickness in meters.""",
+        "dB", ("0", "200"), read_airfoil,
     ),
 }
 
