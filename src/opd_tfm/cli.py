@@ -31,10 +31,11 @@ def main():
     data.add_argument("--rounds", type=int, default=25)
     data.add_argument("--queries-per-round", type=int, default=16)
 
-    teacher = commands.add_parser("cache", help="cache frozen Kumo Tabular predictions")
+    teacher = commands.add_parser("cache", help="cache frozen TabPFN V2 predictive means")
     teacher.add_argument("--prepared", type=Path, required=True)
     teacher.add_argument("--tier", help="evaluation context size (inferred from the schedule), or legacy full/64")
     teacher.add_argument("--out", type=Path, required=True)
+    teacher.add_argument("--checkpoint", type=Path, help="local official TabPFN V2 regression weights")
     teacher.add_argument("--device", default="cpu")
     teacher.add_argument("--seed", type=int, default=45)
 
@@ -107,7 +108,7 @@ def main():
                 context_size=args.context_size, rounds=args.rounds, queries_per_round=args.queries_per_round,
                 query_seed=args.query_seed, dataset=args.dataset)
     elif args.command == "cache":
-        build_cache(args.prepared, args.tier, args.out, args.device, args.seed)
+        build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
     elif args.command == "lengths":
         from .export import scan_lengths
 

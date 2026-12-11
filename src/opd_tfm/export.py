@@ -8,7 +8,7 @@ from .benchmarks import target_unit
 from .data import QUERIES, load_prepared
 from .numeric import PROTOCOL_VERSION, domain_for
 from .prompt import TEMPLATE_VERSION, prompt_ids, render_prompt
-from .teacher import match_cache
+from .teacher import match_cache, require_v2_teacher
 
 RESPONSE_TOKENS = 16
 MODEL_WINDOW = 32768
@@ -161,6 +161,7 @@ def read_export(root):
     versions = (manifest["template"], manifest["numeric_protocol"])
     if manifest["version"] not in {"training-data-v1", EXPORT_VERSION} or versions != (TEMPLATE_VERSION, PROTOCOL_VERSION):
         raise ValueError("Training export is incompatible with the current template or numeric protocol")
+    require_v2_teacher(manifest["teacher"])
     for name, digest in manifest["files"].items():
         verify_hash(root, name, digest)
     return manifest

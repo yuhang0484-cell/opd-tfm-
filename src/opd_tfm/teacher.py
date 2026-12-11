@@ -1,4 +1,4 @@
-"""Cache frozen Kumo Tabular regression predictions for scheduled queries."""
+"""Cache frozen TabPFN V2 regression means for scheduled queries."""
 
 from importlib.metadata import version
 from math import isfinite
@@ -8,13 +8,15 @@ from statistics import mean
 from .artifacts import file_hash, new_artifact, read_json, read_rows, verify_hash, write_json, write_rows
 from .data import QUERIES, load_prepared
 
-CACHE_VERSION = "teacher-v3"
-KUMO_REPOSITORY = "nvidia/Kumo-Tabular"
-KUMO_REVISION = "v1.0.1"
-KUMO_SIZE = "small"
-KUMO_ESTIMATORS = 8
-KUMO_QUANTILE = "q500"
-QUERY_BATCH_SIZE = 256
+CACHE_VERSION = "teacher-v4"
+V2_CHECKPOINT = "tabpfn-v2-regressor.ckpt"
+V2_CHECKPOINT_SHA256 = "2ab5a07d5c41dfe6db9aa7ae106fc6de898326c2765be66505a07e2868c10736"
+
+
+def require_v2_teacher(teacher):
+    # Historical TabPFN V2 and synthetic caches recorded means before the statistic field was added.
+    if teacher.get("kind") not in {"tabpfn-v2", "synthetic-linear"} or teacher.get("statistic", "mean") != "mean":
+        raise ValueError("Training requires TabPFN V2 predictive means; rebuild the teacher cache and training export")
 
 
 def feature_matrix(rows):
@@ -29,43 +31,36 @@ def synthetic_predictor(features, targets):
     return lambda rows: [my + slope * (row[0] - mx) for row in rows]
 
 
-def teacher_predictor(dataset, device, seed):
-    if dataset == "synthetic":
+def teacher_predictor(dataset, checkpoint, device, seed):
+    if checkpoint is None:
+        if dataset != "synthetic":
+            raise ValueError(f"{dataset} requires --checkpoint pointing to the official TabPFN V2 regression weights")
         def predict(features, targets, queries):
             return synthetic_predictor(features, targets)(queries)
 
         return {"kind": "synthetic-linear", "version": "1"}, predict
 
-    import sdm
-    import torch
-    from huggingface_hub import hf_hub_download
+    checkpoint = Path(checkpoint).resolve(strict=True)
+    checkpoint_hash = file_hash(checkpoint)
+    if checkpoint_hash != V2_CHECKPOINT_SHA256:
+        raise ValueError(f"Expected the official {V2_CHECKPOINT} SHA-256")
 
-    if torch.device(device).type not in {"cpu", "cuda"}:
-        raise ValueError("Generate Kumo teacher caches on CPU or NVIDIA CUDA")
-    model = sdm.models.KumoTabular(task="regression", size=KUMO_SIZE, device=device)
-    weight_name = f"{KUMO_SIZE}/regressor.pt"
-    checkpoint = Path(hf_hub_download(KUMO_REPOSITORY, weight_name, revision=KUMO_REVISION, local_files_only=True))
+    import numpy as np
+    from tabpfn import TabPFNRegressor
+    from tabpfn.constants import ModelVersion
+
     teacher = {
-        "kind": "nvidia-kumo-tabular", "repo_id": KUMO_REPOSITORY, "revision": checkpoint.parents[1].name,
-        "package_version": version("structured-data-models"), "torch_version": version("torch"),
-        "checkpoint": weight_name, "checkpoint_sha256": file_hash(checkpoint), "size": KUMO_SIZE,
-        "statistic": KUMO_QUANTILE, "num_estimators": KUMO_ESTIMATORS, "device": device,
+        "kind": "tabpfn-v2", "statistic": "mean", "package_version": version("tabpfn"),
+        "scikit_learn_version": version("scikit-learn"), "checkpoint": V2_CHECKPOINT,
+        "checkpoint_sha256": checkpoint_hash, "device": device,
     }
-
-    def tensor(values):
-        return torch.tensor(values, dtype=torch.float32, device=device)
+    model = TabPFNRegressor.create_default_for_version(
+        ModelVersion.V2, model_path=checkpoint, device=device, random_state=seed,
+    )
 
     def predict(features, targets, queries):
-        try:
-            model.fit(tensor(features), tensor(targets).unsqueeze(-1), num_estimators=KUMO_ESTIMATORS,
-                      generator=torch.Generator(device=device).manual_seed(seed))
-            values = []
-            for start in range(0, len(queries), QUERY_BATCH_SIZE):
-                quantiles = model.predict(tensor(queries[start:start + QUERY_BATCH_SIZE]))
-                values.extend(quantiles[KUMO_QUANTILE].numerical.flatten().tolist())
-            return values
-        finally:
-            model.clear()
+        model.fit(np.asarray(features), np.asarray(targets))
+        return model.predict(np.asarray(queries), output_type="mean")
 
     return teacher, predict
 
@@ -78,10 +73,10 @@ def prediction_groups(data):
     return requested
 
 
-def build_cache(prepared, tier, destination, device, seed):
+def build_cache(prepared, tier, destination, checkpoint, device, seed):
     data = load_prepared(prepared, tier)
     dataset = data.manifest["dataset"]
-    teacher, predict = teacher_predictor(dataset, device, seed)
+    teacher, predict = teacher_predictor(dataset, checkpoint, device, seed)
     with new_artifact(destination) as root:
         records = []
         for context_id, rows in prediction_groups(data).items():
@@ -111,6 +106,7 @@ def build_cache(prepared, tier, destination, device, seed):
 def load_cache(root):
     root = Path(root)
     meta = read_json(root / "manifest.json")
+    require_v2_teacher(meta["teacher"])
     context_ids = set(meta["context_ids"] if "context_ids" in meta else [meta["context_id"]])
     records = read_rows(verify_hash(root, "predictions.jsonl", meta["predictions_sha256"]))
     cache = {}

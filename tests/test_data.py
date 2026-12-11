@@ -5,10 +5,17 @@ from pathlib import Path
 from opd_tfm.artifacts import file_hash, read_json, read_rows, write_json
 from opd_tfm.data import load_prepared, prepare, split_rows
 from opd_tfm.prompt import render_prompt
-from opd_tfm.teacher import build_cache, match_cache
+from opd_tfm.teacher import build_cache, load_cache, match_cache
 
 
 class DataTests(unittest.TestCase):
+    def test_kumo_cache_requires_rebuilding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_json(root / "manifest.json", {"teacher": {"kind": "nvidia-kumo-tabular", "statistic": "q500"}})
+            with self.assertRaisesRegex(ValueError, "requires TabPFN V2 predictive means"):
+                load_cache(root)
+
     def test_mixed_plan_is_rejected_before_loading_queries(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -69,7 +76,7 @@ class DataTests(unittest.TestCase):
             self.assertGreater(len({len(data.contexts[key]["examples"]) for key, _ in data.rounds}), 1)
             prompt = render_prompt(visits[0][0], visits[0][1], "synthetic")[0]["content"]
             self.assertEqual(prompt.count(" -> "), len(visits[0][0]["examples"]))
-            build_cache(prepared, None, teacher, "cpu", 45)
+            build_cache(prepared, None, teacher, None, "cpu", 45)
             _, preds = match_cache(prepared, data, teacher)
             self.assertEqual(len(preds), 18 * 16 + 100 + 150)
             self.assertNotIn("true_target", next(iter(preds.values())))

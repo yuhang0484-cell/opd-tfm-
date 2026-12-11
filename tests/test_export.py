@@ -6,7 +6,7 @@ from opd_tfm.artifacts import object_hash, write_json
 from opd_tfm.data import PreparedData, load_prepared, prepare
 from opd_tfm.export import EXPORT_VERSION, RESPONSE_TOKENS, make_examples, read_export
 from opd_tfm.numeric import PROTOCOL_VERSION
-from opd_tfm.prompt import render_prompt
+from opd_tfm.prompt import TEMPLATE_VERSION, render_prompt
 from opd_tfm.teacher import build_cache, match_cache
 
 
@@ -49,6 +49,21 @@ class ExportTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "incompatible with the current template"):
                         read_export(root)
 
+    def test_kumo_export_cannot_enter_training(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = {
+                "version": EXPORT_VERSION, "template": TEMPLATE_VERSION,
+                "numeric_protocol": PROTOCOL_VERSION, "files": {},
+                "teacher": {"kind": "nvidia-kumo-tabular", "statistic": "q500"},
+            }
+            write_json(root / "manifest.json", manifest)
+            with self.assertRaisesRegex(ValueError, "requires TabPFN V2 predictive means"):
+                read_export(root)
+            manifest["teacher"] = {"kind": "tabpfn-v2", "statistic": "mean"}
+            write_json(root / "manifest.json", manifest)
+            self.assertEqual(read_export(root), manifest)
+
     def test_sft_prefix_is_exactly_the_grpo_prompt_and_test_only_scans_lengths(self):
         tokenizer = Tokenizer()
         row = {"row_id": "row", "features": ["-1.000"]}
@@ -77,7 +92,7 @@ class ExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare(root / "data", None, 42, 43, 44, rounds=3, queries_per_round=4)
-            build_cache(root / "data", None, root / "cache", "cpu", 45)
+            build_cache(root / "data", None, root / "cache", None, "cpu", 45)
             data = load_prepared(root / "data")
             _, cache = match_cache(root / "data", data, root / "cache")
             grpo, sft, _, _ = make_examples(data, cache, Tokenizer(), 32752)

@@ -1,10 +1,10 @@
-# OPD–Kumo Tabular
+# OPD–TabPFN V2
 
-对每个数据集单独训练与评估。以预训练的 Qwen3-8B 为起点分别运行 SFT 和 GRPO，在本数据集的留出测试查询上衡量同源泛化。两种方法共用同一份划分、上下文计划、查询顺序和 Kumo 教师预测。
+对每个数据集单独训练与评估。以预训练的 Qwen3-8B 为起点分别运行 SFT 和 GRPO，在本数据集的留出测试查询上衡量同源泛化。两种方法共用同一份划分、上下文计划、查询顺序和 TabPFN V2 教师预测均值。
 
 ## 数据、教师与导出
 
-数据准备、缓存和导出使用 Python 3.11 或更高版本。Kumo 可在 CPU 上生成预测，缓存能复制到训练机。
+数据准备、缓存和导出使用 Python 3.11 或更高版本。TabPFN V2 可在 CPU 上生成预测，缓存能复制到训练机。将官方原版回归权重保存为 `checkpoints/tabpfn-v2-regressor.ckpt`，缓存入口会检查其 SHA-256。 [Prior Labs 原版回归权重](https://huggingface.co/Prior-Labs/TabPFN-v2-reg/blob/4972a65a1b30806315c6f92499959ffbfc69a673/tabpfn-v2-regressor.ckpt)
 
 ```bash
 python -m pip install -e '.[concrete,teacher,export]'
@@ -15,19 +15,20 @@ python -m pip install -e '.[concrete,teacher,export]'
 ```bash
 OPD_DATASET=uci-concrete-165
 OPD_MODEL="$PWD/checkpoints/Qwen3-8B"
+OPD_TEACHER="$PWD/checkpoints/tabpfn-v2-regressor.ckpt"
 OPD_PREP="$PWD/data/six-capped/$OPD_DATASET"
-OPD_RUN="$PWD/runs/single-dataset-kumo-v3/$OPD_DATASET"
+OPD_RUN="$PWD/runs/single-dataset-tabpfn-v2/$OPD_DATASET"
 OPD_CACHE="$OPD_RUN/teacher"
 OPD_EXPORT="$OPD_RUN/export"
 
-opd cache --prepared "$OPD_PREP" --device cpu --out "$OPD_CACHE"
+opd cache --prepared "$OPD_PREP" --checkpoint "$OPD_TEACHER" --device cpu --out "$OPD_CACHE"
 opd lengths --prepared "$OPD_PREP" --model "$OPD_MODEL" --out "$OPD_RUN/lengths"
 opd export --prepared "$OPD_PREP" --cache "$OPD_CACHE" --model "$OPD_MODEL" --out "$OPD_EXPORT"
 ```
 
 训练每轮在当前数据集内均匀抽取 50–150 的上下文大小，从该表的训练上下文池无放回选取带标签示例。适配查询从该表的查询集按固定种子打乱后取用，遍历后循环。验证使用训练上下文池中固定的 100 条示例，测试使用独立测试上下文池中固定的 100 条示例。适配、验证、测试的 query 与各自用于提示的示例互不重叠。
 
-教师为 NVIDIA Kumo Tabular Small，使用与两条学生路径相同的有序示例预测同一条 query。教师以 8 个估计器的 `q500` 中位数生成回归目标，预测缓存记录数据、计划和权重指纹。SFT 将教师值转换为合法的两位小数，只对答案与 EOS 算损失。GRPO 使用原精度教师值计算奖励。生成上限为 16 tokens。测试查询参与长度检查和教师预测，测试真值留给测试评估。 [NVIDIA 回归示例](https://docs.nvidia.com/sdgm/structured-data-models/quickstart#try-a-regression-task)
+TabPFN V2 使用与两条学生路径相同的有序示例和 query，通过 `predict(output_type="mean")` 计算预测均值。缓存记录数据、计划和权重指纹。SFT 将均值转换为合法的两位小数，只对答案与 EOS 算损失。GRPO 使用同一个均值的原精度计算奖励。生成上限为 16 tokens。测试查询参与长度检查和教师预测，测试真值留给测试评估。
 
 六套数据使用各自的 `regression-v3` 单表模板，采用 Concrete 的任务说明、同源示例、目标 query 和两位小数回答结构。Concrete 的提示词正文沿用已验证版本。
 
