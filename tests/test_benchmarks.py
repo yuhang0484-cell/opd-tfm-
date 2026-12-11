@@ -2,10 +2,11 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
+from random import Random
 from zipfile import ZipFile
 
 from opd_tfm.benchmarks import BENCHMARKS, MOVIE_INPUTS, read_boston, read_druglib, read_movies
-from opd_tfm.data import benchmark_splits, feature_key
+from opd_tfm.data import MAX_BENCHMARK_ROWS, benchmark_splits, feature_key
 from opd_tfm.numeric import domain_for, finish, score
 from opd_tfm.prompt import render_prompt
 
@@ -57,6 +58,18 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual([row["row_id"] for row in held_out if row["row_id"].startswith("train:")], ["train:680"])
         self.assertTrue(set(map(feature_key, development)).isdisjoint(map(feature_key, held_out)))
 
+    def test_sampling_precedes_splitting_and_preserves_official_holdout(self):
+        train = [{"row_id": f"train:{i}", "features": [str(i)]} for i in range(2300)]
+        test = [{"row_id": f"test:{i}", "features": [str(i)]} for i in range(2000, 2600)]
+        splits = benchmark_splits("druglib-satisfaction", train, test, 42)
+        expected = {row["row_id"] for row in Random(42).sample(test + train, MAX_BENCHMARK_ROWS)}
+        actual = [row["row_id"] for part in splits.values() for row in part]
+        self.assertEqual(len(actual), MAX_BENCHMARK_ROWS)
+        self.assertEqual(set(actual), expected)
+        held_out = {feature_key(row) for row in test}
+        for part in ("train_pool", "adapt", "val"):
+            self.assertTrue(held_out.isdisjoint(map(feature_key, splits[part])))
+
 
     def test_prompt_and_answer_domain_use_the_same_benchmark(self):
         for dataset, spec in BENCHMARKS.items():
@@ -65,6 +78,8 @@ class BenchmarkTests(unittest.TestCase):
                 query = {"features": ["7"] * len(spec.columns), "target": "123456"}
                 prompt = render_prompt(context, query, dataset)[0]["content"]
                 self.assertIn(spec.intro, prompt)
+                self.assertIn(f"\n{spec.query_heading}\n", prompt)
+                self.assertIn("Start your response immediately with a digit.", prompt)
                 self.assertIn(f"between {spec.bounds[0]} and {spec.bounds[1]} inclusive", prompt)
                 self.assertIn(" -> 3", prompt)
                 self.assertNotIn(query["target"], prompt)

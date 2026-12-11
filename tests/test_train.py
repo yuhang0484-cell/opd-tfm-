@@ -25,6 +25,15 @@ class TrainTests(unittest.TestCase):
             self.assertIn("actor_rollout_ref.rollout.max_model_len=7016", main)
             self.assertIn("algorithm.rollout_correction.bypass_mode=false", main)
             self.assertIn('actor_rollout_ref.actor.fsdp_config.model_dtype="bf16"', main)
+            args.profile, args.rollouts_per_query = "main", 8
+            _, _, same_query_k8, profile = make_plan(args, manifest)
+            self.assertEqual((profile["B"], profile["K"], profile["M"]), (16, 8, 8))
+            self.assertIn("actor_rollout_ref.rollout.n=8", same_query_k8)
+            self.assertIn("actor_rollout_ref.actor.ppo_mini_batch_size=8", same_query_k8)
+            args.rollouts_per_query = 1
+            with self.assertRaisesRegex(ValueError, "at least two candidates"):
+                make_plan(args, manifest)
+            args.rollouts_per_query = None
             args.gpus = 3
             with self.assertRaisesRegex(ValueError, "actor DP"):
                 make_plan(args, manifest)

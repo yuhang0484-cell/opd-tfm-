@@ -5,9 +5,10 @@ import math
 import time
 from collections import Counter
 from pathlib import Path
+from random import Random
 from statistics import mean, median, variance
 
-from .artifacts import file_hash, new_artifact, read_json, read_rows, verify_hash, write_json, write_rows
+from .artifacts import file_hash, new_artifact, object_hash, read_json, read_rows, verify_hash, write_json, write_rows
 from .benchmarks import target_unit
 from .data import load_prepared, prepared_file
 from .export import MODEL_WINDOW, RESPONSE_TOKENS, load_tokenizer, model_identity
@@ -270,17 +271,23 @@ def diagnose(args):
     if args.samples < 2 or not 0 < args.temperature <= 2:
         raise ValueError("Sampling diagnostics need at least two candidates and a positive temperature")
     data = load_prepared(args.prepared, args.tier)
+    rows = data.queries["val"]
+    limit = getattr(args, "max_rows", None)
+    if limit is not None:
+        if not 1 <= limit <= len(rows):
+            raise ValueError("--max-rows must be between 1 and the available validation rows")
+        rows = Random(args.seed).sample(rows, limit)
     context = data.contexts[data.evaluation["val"]]
     cache_meta, cache = match_cache(args.prepared, data, args.cache)
     dataset = data.manifest["dataset"]
     domain = domain_for(dataset)
     fingerprints = model_identity(args.model)
-    torch.manual_seed(args.seed)
     generate = build_generator(args.model, args.model, None, args.device, domain, args.temperature)
     records, variances, distinct = [], [], []
     context_id = context["context_id"]
-    for row in data.queries["val"]:
+    for row in rows:
         row_id = row["row_id"]
+        torch.manual_seed(int(object_hash([args.seed, row_id])[:16], 16))
         teacher_pred = cache[context_id, row_id]["teacher_pred"]
         messages = render_prompt(context, row, dataset)
         group, values = [], set()
@@ -307,6 +314,7 @@ def diagnose(args):
             "context_id": context_id, "cache_sha256": cache_meta["predictions_sha256"],
             "dataset": dataset, "target_unit": target_unit(dataset),
             "model_fingerprints": fingerprints, "temperature": args.temperature, "seed": args.seed,
+            "query_sample_sha256": object_hash([row["row_id"] for row in rows]), "sampling_rng": "per-query",
             "candidates_per_row": args.samples, "groups": len(variances),
             "valid_rate": len(errors) / len(records), "valid_teacher_mae": mean(errors) if errors else None,
             "mean_distinct_values_per_group": mean(distinct), "zero_variance_rate": mean(v == 0 for v in variances),

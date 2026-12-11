@@ -2,7 +2,7 @@
 
 from .benchmarks import BENCHMARKS
 
-TEMPLATE_VERSION = "regression-v2"
+TEMPLATE_VERSION = "regression-v3"
 CHAT_OPTIONS = {"enable_thinking": False}
 
 CONCRETE_INTRO = """Predict the concrete compressive strength at the stated testing age.
@@ -32,7 +32,7 @@ def render_prompt(context, query, dataset):
         benchmark = BENCHMARKS[dataset]
         if tuple(columns) != benchmark.columns:
             raise ValueError(f"Unexpected prompt feature order for {dataset}")
-        intro, heading = benchmark.intro, "Query record"
+        intro, heading = benchmark.intro, benchmark.query_heading
         lower, upper = benchmark.bounds
         output = f"decimal number between {lower} and {upper} inclusive"
     first_character = "a digit or a leading minus sign" if dataset == "synthetic" else "a digit"

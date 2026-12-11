@@ -28,6 +28,7 @@ WINE_COLUMNS = (
 class Benchmark:
     columns: tuple[str, ...]
     intro: str
+    query_heading: str
     unit: str
     bounds: tuple[str, str]
     read: Callable
@@ -121,41 +122,54 @@ BENCHMARKS = {
     "boston-housing": Benchmark(
         BOSTON_COLUMNS,
         """Predict the historical census tract's median value of owner-occupied homes in thousands of US dollars.
+Use the labeled examples to estimate the median value for the query tract.
+
 crim is the per capita crime rate. zn is the share of land zoned for large residential lots.
 indus is the non-retail business land share. chas indicates a tract bordering the Charles River.
 nox is nitric oxides concentration. rm is mean rooms per dwelling. age is the share of older dwellings.
 dis is weighted distance to jobs. rad is highway access. tax is the property tax rate.
 ptratio is the pupil-teacher ratio. lstat is the historical lower-status population percentage.""",
-        "thousand USD", ("0", "50"), read_boston,
+        "Query census tract", "thousand USD", ("0", "50"), read_boston,
     ),
     "movie-runtime": Benchmark(
         ("year", "rating", "votes", *(genre.lower() for genre in MOVIE_GENRES)),
         """Predict the runtime of a movie in minutes.
+Use the labeled examples to estimate the query movie's runtime.
+
 year is the release year. rating is the mean audience score. votes counts submitted ratings.
 The remaining columns use 1 for an assigned genre and 0 otherwise.""",
-        "minutes", ("1", "6000"), read_movies,
+        "Query movie", "minutes", ("1", "6000"), read_movies,
     ),
     "druglib-satisfaction": Benchmark(
         REVIEW_COLUMNS,
         """Predict the reviewer's overall satisfaction score on the 1 to 10 scale.
+Use the labeled examples to estimate the score for the query review.
+
 effectiveness runs from 1 (ineffective) to 5 (highly effective).
 side_effect_severity runs from 1 (none) to 5 (extremely severe).
-The two word counts describe the separate benefits and side effects review fields.""",
-        "points (1–10)", ("1", "10"), read_druglib,
+benefits_words and side_effects_words count the words in their respective review fields.""",
+        "Query review", "points (1–10)", ("1", "10"), read_druglib,
     ),
     "airfoil-noise": Benchmark(
         AIRFOIL_COLUMNS,
         """Predict the scaled sound pressure level of an airfoil in decibels.
+Use the labeled examples to estimate the sound pressure level for the query conditions.
+
 frequency_hz is the frequency. attack_deg is the angle of attack in degrees.
 chord_m is the chord length in meters. velocity_mps is the free-stream velocity in meters per second.
 displacement_m is the suction-side displacement thickness in meters.""",
-        "dB", ("0", "200"), read_airfoil,
+        "Query airfoil conditions", "dB", ("0", "200"), read_airfoil,
     ),
     "red-wine-quality": Benchmark(
         WINE_COLUMNS,
         """Predict the sensory quality score of a red Vinho Verde wine on the 0 to 10 scale.
-The inputs are physicochemical measurements. ph is acidity on the pH scale and alcohol is percent by volume.""",
-        "points (0–10)", ("0", "10"), read_red_wine,
+Use the labeled examples to estimate the query wine's quality.
+
+fixed_acidity, volatile_acidity, and citric_acid describe acidity. residual_sugar is the remaining sugar.
+chlorides describe the salt content. free_sulfur_dioxide and total_sulfur_dioxide measure sulfur dioxide.
+density measures mass per volume. ph is acidity on the pH scale. sulphates measure sulfate content.
+alcohol is alcohol by volume.""",
+        "Query wine", "points (0–10)", ("0", "10"), read_red_wine,
     ),
 }
 

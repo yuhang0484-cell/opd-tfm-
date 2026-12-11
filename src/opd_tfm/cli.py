@@ -61,11 +61,14 @@ def main():
     training.add_argument("--save-every", type=int, default=10)
     training.add_argument("--lr", type=float)
     training.add_argument("--temperature", type=float, default=0.7)
+    training.add_argument("--rollouts-per-query", type=int, help="override the GRPO candidate count without changing query batches")
     training.add_argument("--rollout-memory", type=float, default=0.5,
                           help="vLLM fraction of GPU memory")
     training.add_argument("--max-num-seqs", type=int, default=16)
     training.add_argument("--resume", action="store_true")
-    training.add_argument("--print-command", action="store_true")
+    preview = training.add_mutually_exclusive_group()
+    preview.add_argument("--print-command", action="store_true")
+    preview.add_argument("--print-budget", action="store_true", help="report optimizer updates, rollout volume and query coverage")
 
     checkpoint = commands.add_parser("checkpoint", help="export a saved checkpoint for evaluation")
     for name in ("run", "verl", "out"):
@@ -86,6 +89,7 @@ def main():
     diagnosis.add_argument("--model", type=Path, required=True)
     diagnosis.add_argument("--temperature", type=float, required=True)
     diagnosis.add_argument("--samples", type=int, default=4)
+    diagnosis.add_argument("--max-rows", type=int, help="sample this many fixed validation rows for each temperature and K")
     diagnosis.add_argument("--seed", type=int, default=46)
     diagnosis.add_argument("--device", default="cuda:0")
     diagnosis.add_argument("--out", type=Path, required=True)

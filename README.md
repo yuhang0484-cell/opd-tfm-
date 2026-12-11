@@ -10,13 +10,13 @@
 python -m pip install -e '.[concrete,teacher,export]'
 ```
 
-依 [六个公开回归数据集](docs/datasets.md) 下载原始文件，并保留每份数据的全部合格记录，划分训练上下文池、适配查询、验证查询、测试上下文池和测试查询。同一特征组只进入一个分区。以下以 Concrete 为例，将 `OPD_DATASET` 换成其他数据集即可重复训练流程。
+依 [六个公开回归数据集](docs/datasets.md) 下载原始文件。超过 2,000 条的表先以固定种子无放回抽取 2,000 条，再划分训练上下文池、适配查询、验证查询、测试上下文池和测试查询。同一特征组只进入一个分区。以下以 Concrete 为例，将 `OPD_DATASET` 换成其他数据集即可重复训练流程。
 
 ```bash
 OPD_DATASET=uci-concrete-165
 OPD_MODEL="$PWD/checkpoints/Qwen3-8B"
-OPD_PREP="$PWD/data/full-six/$OPD_DATASET"
-OPD_RUN="$PWD/runs/single-dataset-kumo/$OPD_DATASET"
+OPD_PREP="$PWD/data/six-capped/$OPD_DATASET"
+OPD_RUN="$PWD/runs/single-dataset-kumo-v3/$OPD_DATASET"
 OPD_CACHE="$OPD_RUN/teacher"
 OPD_EXPORT="$OPD_RUN/export"
 
@@ -28,6 +28,8 @@ opd export --prepared "$OPD_PREP" --cache "$OPD_CACHE" --model "$OPD_MODEL" --ou
 训练每轮在当前数据集内均匀抽取 50–150 的上下文大小，从该表的训练上下文池无放回选取带标签示例。适配查询从该表的查询集按固定种子打乱后取用，遍历后循环。验证使用训练上下文池中固定的 100 条示例，测试使用独立测试上下文池中固定的 100 条示例。适配、验证、测试的 query 与各自用于提示的示例互不重叠。
 
 教师为 NVIDIA Kumo Tabular Small，使用与两条学生路径相同的有序示例预测同一条 query。教师以 8 个估计器的 `q500` 中位数生成回归目标，预测缓存记录数据、计划和权重指纹。SFT 将教师值转换为合法的两位小数，只对答案与 EOS 算损失。GRPO 使用原精度教师值计算奖励。生成上限为 16 tokens。测试查询参与长度检查和教师预测，测试真值留给测试评估。 [NVIDIA 回归示例](https://docs.nvidia.com/sdgm/structured-data-models/quickstart#try-a-regression-task)
+
+六套数据使用各自的 `regression-v3` 单表模板，采用 Concrete 的任务说明、同源示例、目标 query 和两位小数回答结构。Concrete 的提示词正文沿用已验证版本。
 
 ## SFT 和 GRPO 训练
 
@@ -55,10 +57,10 @@ uv pip install --python "$OPD_PY" -e .
   --gpus 1 --steps 25 --out "$OPD_RUN/sft"
 "$OPD_PY" -m opd_tfm train --method grpo --profile main --mode lora \
   --data "$OPD_EXPORT" --cache "$OPD_CACHE" --model "$OPD_MODEL" --verl "$OPD_VERL" \
-  --gpus 1 --steps 25 --out "$OPD_RUN/grpo"
+  --gpus 1 --steps 25 --max-num-seqs 4 --rollout-memory 0.5 --out "$OPD_RUN/grpo"
 ```
 
-SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数。续跑使用原命令及 `--resume`。运行目录保存配置、数据与教师哈希、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。
+SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数，用 `--print-budget` 读出计划更新次数、候选数、epoch 和 query 覆盖率。单卡 80 GB 的长 prompt 短跑、K=4／8 对照和继续训练到 50 轮的条件见 [训练预算与文献对照](docs/training-budget.md)。续跑使用原命令及 `--resume`。运行目录保存配置、数据与教师哈希、预算、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。
 
 ## 同源验证与留出测试
 

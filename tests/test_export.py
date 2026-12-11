@@ -40,7 +40,7 @@ class ExportTests(unittest.TestCase):
     def test_exports_from_other_prompts_require_reexport(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for template in ("regression-v1", "regression-mixed-v1"):
+            for template in ("regression-v1", "regression-v2", "regression-mixed-v1"):
                 with self.subTest(template=template):
                     write_json(root / "manifest.json", {
                         "version": EXPORT_VERSION, "template": template,

@@ -18,6 +18,7 @@ COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test":
 BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
 TRAIN_CONTEXT_RANGE = (50, 150)
 EVALUATION_CONTEXT_SIZE = 100
+MAX_BENCHMARK_ROWS = 2000
 CONCRETE_COLUMNS = ("cement", "slag", "ash", "water", "sp", "coarse", "fine", "age")
 UCI_HEADER_PREFIXES = (
     "cement", "blast furnace slag", "fly ash", "water", "superplasticizer",
@@ -121,13 +122,16 @@ def proportional_counts(size, weights):
 
 def benchmark_splits(dataset, rows, official_test, seed):
     weights = BOSTON_COUNTS if dataset == "boston-housing" else COUNTS
+    selected = rows if official_test is None else [*official_test, *rows]
+    if len(selected) > MAX_BENCHMARK_ROWS:
+        selected = random.Random(seed).sample(selected, MAX_BENCHMARK_ROWS)
     if official_test is None:
-        return split_rows(rows, seed, proportional_counts(len(rows), weights))
+        return split_rows(selected, seed, proportional_counts(len(selected), weights))
 
-    # Keep all publisher test rows held out, including their exact feature matches on the train side.
+    # Preserve the publisher's holdout for sampled rows and their exact feature matches.
     test_keys = {feature_key(row) for row in official_test}
-    train, held_out = [], list(official_test)
-    for row in rows:
+    train, held_out = [], []
+    for row in selected:
         (held_out if feature_key(row) in test_keys else train).append(row)
     dev_counts = proportional_counts(len(train), {name: weights[name] for name in ("train_pool", "adapt", "val")})
     test_counts = proportional_counts(len(held_out), {name: weights[name] for name in ("test_pool", "test")})
@@ -136,6 +140,7 @@ def benchmark_splits(dataset, rows, official_test, seed):
 
 def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
             context_size=None, rounds=25, queries_per_round=16, query_seed=47, dataset=None):
+    sampling = {}
     if dataset is not None:
         if source is None:
             raise ValueError("A source file is required for the selected benchmark")
@@ -147,6 +152,11 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
         rows = normalize_records(dataset, columns, raw, benchmark.bounds)
         test_rows = None if raw_test is None else normalize_records(dataset, columns, raw_test, benchmark.bounds)
         splits = benchmark_splits(dataset, rows, test_rows, split_seed)
+        source_size = len(rows) + (len(test_rows) if test_rows is not None else 0)
+        if source_size > MAX_BENCHMARK_ROWS:
+            membership = sorted(row["row_id"] for part in splits.values() for row in part)
+            sampling["sampling"] = {"source_rows": source_size, "selected_rows": len(membership),
+                                    "seed": split_seed, "row_ids_sha256": object_hash(membership)}
     else:
         if source is None:
             dataset, columns = "synthetic", ("x", "noise")
@@ -211,6 +221,7 @@ def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
             "split_seed": split_seed, "context_seed": context_seed,
             "synthetic_seed": synthetic_seed if dataset == "synthetic" else None,
             "counts": {name: len(part) for name, part in splits.items()},
+            **sampling,
             "files": {str(path.relative_to(root)): file_hash(path)
                       for path in sorted(root.rglob("*")) if path.is_file()},
         })
