@@ -9,6 +9,13 @@ from opd_tfm.teacher import build_cache, match_cache
 
 
 class DataTests(unittest.TestCase):
+    def test_mixed_plan_is_rejected_before_loading_queries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_json(root / "manifest.json", {"version": "mixed-regression-v1", "dataset": "mixed"})
+            with self.assertRaisesRegex(ValueError, "Expected single-dataset prepared data"):
+                load_prepared(root)
+
     def test_duplicate_features_with_different_decimal_spellings_stay_together(self):
         rows = [{"features": ["5.00", "-0.0"], "row_id": "a"},
                 {"features": ["5", "0"], "row_id": "b"}]

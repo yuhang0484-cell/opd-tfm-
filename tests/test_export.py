@@ -1,15 +1,10 @@
 import tempfile
 import unittest
-from collections import Counter
-from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 from opd_tfm.artifacts import object_hash, write_json
-from opd_tfm.benchmarks import BENCHMARKS
 from opd_tfm.data import PreparedData, load_prepared, prepare
 from opd_tfm.export import EXPORT_VERSION, RESPONSE_TOKENS, make_examples, read_export
-from opd_tfm.mixed import DATASETS, prepare_mixed
 from opd_tfm.numeric import PROTOCOL_VERSION
 from opd_tfm.prompt import render_prompt
 from opd_tfm.teacher import build_cache, match_cache
@@ -32,55 +27,6 @@ class Tokenizer:
 
 
 class ExportTests(unittest.TestCase):
-    def test_mixed_teacher_uses_the_query_table_and_training_prefixes_match(self):
-        def rows(size, width, offset):
-            return [[offset + index] + [0] * (width - 1) + [5] for index in range(size)]
-
-        def predict(examples, targets, queries):
-            self.assertEqual(len({int(row[0]) // 10_000 for row in examples + queries}), 1)
-            self.assertEqual(len({len(row) for row in examples + queries}), 1)
-            return [5.0] * len(queries)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            raw = root / "source"
-            raw.touch()
-            for index, name in enumerate(sorted(DATASETS), 1):
-                if name == "uci-concrete-165":
-                    with patch("opd_tfm.data.concrete_table", return_value=rows(1030, 8, index * 10_000)):
-                        prepare(root / name, raw, 42, 43, 44)
-                else:
-                    benchmark = BENCHMARKS[name]
-                    size = 506 if name == "boston-housing" else 1030
-                    raw_rows = list(enumerate(rows(size, len(benchmark.columns), index * 10_000)))
-                    with patch.dict(BENCHMARKS, {name: replace(benchmark, read=lambda _: (raw_rows, None))}):
-                        prepare(root / name, raw, 42, 43, 44, dataset=name)
-            prepared = root / "mixed"
-            prepare_mixed([root / name for name in DATASETS], prepared, 2, 4, 43, 47)
-            data = load_prepared(prepared)
-            self.assertEqual(data.schedule["queries_per_round"], 24)
-            self.assertEqual(data.schedule["batches_per_round"], 6)
-            count = Counter()
-            for context, row, number in data.examples("adapt"):
-                self.assertEqual(context["tables"].keys(), DATASETS)
-                self.assertIn(sum(len(table["examples"]) for table in context["tables"].values()), range(50, 151))
-                count[number, row["dataset"]] += 1
-            self.assertEqual(count, {(number, name): 4 for number in (1, 2) for name in DATASETS})
-            cache_dir = root / "cache"
-            with patch("opd_tfm.teacher.teacher_predictor", return_value=({"kind": "nvidia-kumo-tabular"}, predict)):
-                build_cache(prepared, None, cache_dir, "cpu", 45)
-            _, cache = match_cache(prepared, data, cache_dir)
-            grpo, sft, _, _ = make_examples(data, cache, Tokenizer(), 32752)
-            for index, (rollout, supervised) in enumerate(zip(grpo["adapt"], sft["adapt"], strict=True)):
-                self.assertEqual(rollout["extra_info"]["batch_step"], index // 4 + 1)
-                self.assertEqual(rollout["extra_info"]["dataset"], rollout["data_source"])
-                self.assertEqual(rollout["extra_info"]["prompt_sha256"],
-                                 object_hash(supervised["input_ids"][:supervised["prompt_length"]]))
-                message = rollout["prompt"][0]["content"]
-                self.assertTrue(all(f"[{name}] (target unit:" in message for name in DATASETS))
-            self.assertEqual(len(grpo["adapt"]), 48)
-            self.assertEqual(grpo["test"], [])
-
     def test_concrete_instructs_a_numeric_first_character_within_the_existing_budget(self):
         context = {"columns": ["cement"], "examples": [{"features": ["1"], "target": "10"}]}
         query = {"features": ["2"]}
@@ -91,15 +37,17 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Do not include an explanation", answer_instructions)
         self.assertEqual(RESPONSE_TOKENS, 16)
 
-    def test_export_from_the_previous_prompt_requires_reexport(self):
+    def test_exports_from_other_prompts_require_reexport(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write_json(root / "manifest.json", {
-                "version": EXPORT_VERSION, "template": "regression-v1",
-                "numeric_protocol": PROTOCOL_VERSION, "files": {},
-            })
-            with self.assertRaisesRegex(ValueError, "incompatible with the current template"):
-                read_export(root)
+            for template in ("regression-v1", "regression-mixed-v1"):
+                with self.subTest(template=template):
+                    write_json(root / "manifest.json", {
+                        "version": EXPORT_VERSION, "template": template,
+                        "numeric_protocol": PROTOCOL_VERSION, "files": {},
+                    })
+                    with self.assertRaisesRegex(ValueError, "incompatible with the current template"):
+                        read_export(root)
 
     def test_sft_prefix_is_exactly_the_grpo_prompt_and_test_only_scans_lengths(self):
         tokenizer = Tokenizer()

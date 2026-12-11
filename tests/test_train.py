@@ -58,12 +58,3 @@ class TrainTests(unittest.TestCase):
             args.steps, args.profile = 25, "smoke"
             with self.assertRaisesRegex(ValueError, "prepared context schedule"):
                 make_plan(args, manifest)
-
-            manifest["schedule"].update(queries_per_round=96, queries_per_dataset=16, batches_per_round=6)
-            args.profile = "main"
-            for method in ("sft", "grpo"):
-                args.method = method
-                _, _, mixed, _ = make_plan(args, manifest)
-                self.assertIn("data.train_batch_size=16", mixed)
-                self.assertIn("trainer.total_training_steps=150", mixed)
-                self.assertIn("trainer.save_freq=30", mixed)

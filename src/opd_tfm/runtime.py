@@ -6,10 +6,6 @@ from pathlib import Path
 VERL_COMMIT = "769b3e600203af5257caad7b7cdb4588b75e4e2e"
 
 
-def batches_per_round(schedule):
-    return (schedule or {}).get("batches_per_round", 1)
-
-
 def check_verl(checkout):
     import verl
 

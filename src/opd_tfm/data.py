@@ -13,7 +13,6 @@ from .benchmarks import BENCHMARKS
 
 SPLIT_VERSION = "grouped-v4"
 RANDOM_CONTEXT_VERSIONS = {"grouped-v3", SPLIT_VERSION}
-MIXED_SPLIT_VERSION = "mixed-regression-v1"
 QUERIES = ("adapt", "val", "test")
 COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test": 150}
 BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
@@ -247,12 +246,11 @@ class PreparedData:
 def load_prepared(root, tier=None):
     root = Path(root)
     manifest = read_json(root / "manifest.json")
-    if manifest["version"] == MIXED_SPLIT_VERSION:
-        from .mixed import load_mixed
-
-        return load_mixed(root, manifest, tier)
+    version = manifest["version"]
+    if version not in {"grouped-v1", "grouped-v2", *RANDOM_CONTEXT_VERSIONS}:
+        raise ValueError(f"Expected single-dataset prepared data, got version: {version}")
     queries = {split: read_rows(prepared_file(root, manifest, f"queries/{split}.jsonl")) for split in QUERIES}
-    if manifest["version"] == "grouped-v1":
+    if version == "grouped-v1":
         tier = "full" if tier is None else tier
         if tier not in {"full", "64"}:
             raise ValueError("Legacy prepared data has only the full and 64 tiers")
@@ -262,11 +260,8 @@ def load_prepared(root, tier=None):
         if object_hash(content) != context_id:
             raise ValueError("Invalid context_id")
         return PreparedData(manifest, tier, queries, {context_id: context}, {"val": context_id, "test": context_id}, [])
-    if manifest["version"] not in {"grouped-v2", *RANDOM_CONTEXT_VERSIONS}:
-        raise ValueError(f"Unsupported prepared data version: {manifest['version']}")
-
     plan = read_json(prepared_file(root, manifest, "schedule.json"))
-    if manifest["version"] in RANDOM_CONTEXT_VERSIONS:
+    if version in RANDOM_CONTEXT_VERSIONS:
         evaluation_size = plan["evaluation_context_size"]
         train_min, train_max = plan["train_context_range"]
     else:
@@ -301,6 +296,6 @@ def load_prepared(root, tier=None):
         raise ValueError("Prepared schedule has no training rounds")
     schedule = {"sha256": manifest["files"]["schedule.json"], "rounds": len(rounds),
                 "queries_per_round": plan["queries_per_round"], "evaluation_contexts": evaluation}
-    if manifest["version"] in RANDOM_CONTEXT_VERSIONS:
+    if version in RANDOM_CONTEXT_VERSIONS:
         schedule.update(train_context_range=[train_min, train_max], evaluation_context_size=evaluation_size)
     return PreparedData(manifest, str(evaluation_size), queries, contexts, evaluation, rounds, schedule)

@@ -50,4 +50,4 @@ opd prepare --dataset red-wine-quality --input data/raw/winequality-red.csv --ou
 | `airfoil_self_noise.dat` | `74c75fd71783f1e6b71f8a622b993dc592897a97cd689c5090a07147a1b097b3` |
 | `winequality-red.csv` | `4a402cf041b025d4566d954c3b9ba8635a3a8a01e039005d97d6a710278cf05e` |
 
-旧实验的 `grouped-v3` 产物可用于复核旧结果。联合训练使用以上完整数据生成的 `grouped-v4` 产物，随后按 [README](../README.md) 生成新上下文计划和 Kumo 缓存。
+以上命令会为每个数据集生成独立的 `grouped-v4` 划分与训练计划。按 [README](../README.md) 分别为每套数据生成 Kumo 缓存和 SFT／GRPO 导出，训练与留出评估均使用该数据集自己的目录。

@@ -74,20 +74,18 @@ def prediction_groups(data):
     requested = {}
     for split in QUERIES:
         for context, row, _ in data.examples(split):
-            dataset = row.get("dataset", data.manifest["dataset"])
-            requested.setdefault((context["context_id"], dataset), {})[row["row_id"]] = (split, row)
+            requested.setdefault(context["context_id"], {})[row["row_id"]] = (split, row)
     return requested
 
 
 def build_cache(prepared, tier, destination, device, seed):
     data = load_prepared(prepared, tier)
-    teacher, predict = teacher_predictor(data.manifest["dataset"], device, seed)
+    dataset = data.manifest["dataset"]
+    teacher, predict = teacher_predictor(dataset, device, seed)
     with new_artifact(destination) as root:
         records = []
-        for (context_id, dataset), rows in prediction_groups(data).items():
-            context = data.contexts[context_id]
-            table = context["tables"][dataset] if "tables" in context else context
-            examples = table["examples"]
+        for context_id, rows in prediction_groups(data).items():
+            examples = data.contexts[context_id]["examples"]
             predictions = predict(feature_matrix(examples), [float(row["target"]) for row in examples],
                                   feature_matrix(row for _, row in rows.values()))
             for (split, row), value in zip(rows.values(), predictions, strict=True):
@@ -131,9 +129,10 @@ def match_cache(prepared, data, cache_dir):
     if (meta["prepared_sha256"] != file_hash(Path(prepared) / "manifest.json")
             or any(meta.get(key) != value for key, value in scope.items())):
         raise ValueError("Teacher cache does not match the prepared data and context schedule")
-    expected = {(context_id, row_id): (split, dataset) for (context_id, dataset), group in prediction_groups(data).items()
+    dataset = data.manifest["dataset"]
+    expected = {(context_id, row_id): (split, dataset) for context_id, group in prediction_groups(data).items()
                 for row_id, (split, _) in group.items()}
-    if expected != {key: (record["split"], record.get("dataset", data.manifest["dataset"]))
+    if expected != {key: (record["split"], record.get("dataset", dataset))
                     for key, record in cache.items()}:
         raise ValueError("Teacher cache does not cover exactly the prepared queries")
     return meta, cache
