@@ -17,8 +17,8 @@ def _cache(cache_dir, expected_sha256):
 def compute_score(data_source, solution_str, ground_truth, extra_info, *, cache_dir, cache_sha256):
     key = (extra_info["context_id"], extra_info["row_id"])
     row = _cache(cache_dir, cache_sha256)[key]
-    if row["split"] != extra_info["split"]:
-        raise ValueError(f"Reward row does not match its cached split: {key}")
+    if row["split"] != extra_info["split"] or row.get("dataset", data_source) != data_source:
+        raise ValueError(f"Reward row does not match its cached split or dataset: {key}")
     domain = domain_for(data_source)
     result = finish(solution_str, extra_info["opd_stop_reason"], domain)
     return {

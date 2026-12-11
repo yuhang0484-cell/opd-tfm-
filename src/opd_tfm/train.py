@@ -14,7 +14,7 @@ from . import reward
 from .artifacts import file_hash, read_json, write_json
 from .export import model_identity, read_export
 from .prompt import CHAT_OPTIONS
-from .runtime import VERL_COMMIT, check_verl
+from .runtime import VERL_COMMIT, batches_per_round, check_verl
 from .teacher import load_cache
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +39,8 @@ def make_plan(args, manifest):
         raise ValueError("SFT supports the smoke and main profiles")
     if b > manifest["counts"]["adapt"]:
         raise ValueError("Train batch exceeds available adaptation queries")
-    if schedule is not None and (b != schedule["queries_per_round"] or args.steps > schedule["rounds"]):
+    if schedule is not None and (b != schedule.get("queries_per_dataset", schedule["queries_per_round"])
+                                 or args.steps > schedule["rounds"]):
         raise ValueError("Training batch size and requested steps must fit the prepared context schedule")
     if args.method == "grpo":
         if not (b % m == 0 and (m * k) % args.gpus == 0 and (b * k) % args.gpus == 0):
@@ -76,9 +77,9 @@ def make_plan(args, manifest):
         "trainer.experiment_name": out.name,
         "trainer.default_local_dir": out / "checkpoints",
         "trainer.n_gpus_per_node": args.gpus,
-        "trainer.total_training_steps": args.steps,
+        "trainer.total_training_steps": args.steps * batches_per_round(schedule),
         "trainer.total_epochs": 1 if schedule is not None else args.steps,
-        "trainer.save_freq": args.save_every,
+        "trainer.save_freq": args.save_every * batches_per_round(schedule),
     }
     if schedule is not None:
         shuffle_key = "data.shuffle" if args.method == "grpo" else "+data.shuffle"
@@ -189,6 +190,7 @@ def train(args):
     upstream = check_verl(args.verl)
     hook = [sys.executable, str(ROOT / "integrations/install_verl_hook.py"), str(upstream)]
     schedule = manifest.get("schedule")
+    total_steps = args.steps * batches_per_round(schedule)
     if args.method == "grpo" or schedule is not None:
         subprocess.run(hook + ["--check", "--method", args.method], check=True)
     if args.method == "grpo":
@@ -214,7 +216,7 @@ def train(args):
             if read_json(out / "run.json") != provenance:
                 raise ValueError("Resume requires the same resolved inputs, configuration and runtime")
             latest = _latest(out)
-            if latest is None or int(latest.name.rsplit("_", 1)[-1]) >= args.steps:
+            if latest is None or int(latest.name.rsplit("_", 1)[-1]) >= total_steps:
                 raise ValueError("Resume requires a complete checkpoint strictly before the configured end of the run")
             resume = ["trainer.resume_mode=resume_path", f"trainer.resume_from_path={hydra_value(latest)}"]
         else:
@@ -245,7 +247,7 @@ def train(args):
                 if code:
                     raise subprocess.CalledProcessError(code, command)
             checkpoint = _latest(out)
-            if checkpoint is None or int(checkpoint.name.rsplit("_", 1)[-1]) != args.steps:
+            if checkpoint is None or int(checkpoint.name.rsplit("_", 1)[-1]) != total_steps:
                 raise RuntimeError("Trainer exited without the expected final checkpoint")
         except BaseException as error:
             checkpoint = _latest(out)

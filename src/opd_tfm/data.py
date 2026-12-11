@@ -11,7 +11,9 @@ from .artifacts import file_hash, new_artifact, object_hash, read_json, read_row
 
 from .benchmarks import BENCHMARKS
 
-SPLIT_VERSION = "grouped-v3"
+SPLIT_VERSION = "grouped-v4"
+RANDOM_CONTEXT_VERSIONS = {"grouped-v3", SPLIT_VERSION}
+MIXED_SPLIT_VERSION = "mixed-regression-v1"
 QUERIES = ("adapt", "val", "test")
 COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test": 150}
 BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
@@ -108,28 +110,29 @@ def normalize_records(dataset, columns, records, bounds=None):
     return normalized
 
 
+def proportional_counts(size, weights):
+    total = sum(weights.values())
+    shares = {name: divmod(size * weight, total) for name, weight in weights.items()}
+    counts = {name: count for name, (count, _) in shares.items()}
+    remainder_order = sorted(shares, key=lambda name: shares[name][1], reverse=True)
+    for name in remainder_order[:size - sum(counts.values())]:
+        counts[name] += 1
+    return counts
+
+
 def benchmark_splits(dataset, rows, official_test, seed):
-    counts = BOSTON_COUNTS if dataset == "boston-housing" else COUNTS
-    rng = random.Random(seed)
-
-    def select(source, capacity):
-        size = sum(capacity.values())
-        if len(source) < size:
-            raise ValueError(f"{dataset} has {len(source)} eligible records, but the split requires {size}")
-        return rng.sample(source, size) if len(source) > size else source
-
+    weights = BOSTON_COUNTS if dataset == "boston-housing" else COUNTS
     if official_test is None:
-        return split_rows(select(rows, counts), seed, counts)
+        return split_rows(rows, seed, proportional_counts(len(rows), weights))
 
-    # Preserve the publisher's partition and reserve overlapping feature signatures for test.
+    # Keep all publisher test rows held out, including their exact feature matches on the train side.
     test_keys = {feature_key(row) for row in official_test}
-    train = [row for row in rows if feature_key(row) not in test_keys]
-    dev_counts = {name: counts[name] for name in ("train_pool", "adapt", "val")}
-    test_counts = {name: counts[name] for name in ("test_pool", "test")}
-    return {
-        **split_rows(select(train, dev_counts), seed, dev_counts),
-        **split_rows(select(official_test, test_counts), seed, test_counts),
-    }
+    train, held_out = [], list(official_test)
+    for row in rows:
+        (held_out if feature_key(row) in test_keys else train).append(row)
+    dev_counts = proportional_counts(len(train), {name: weights[name] for name in ("train_pool", "adapt", "val")})
+    test_counts = proportional_counts(len(held_out), {name: weights[name] for name in ("test_pool", "test")})
+    return {**split_rows(train, seed, dev_counts), **split_rows(held_out, seed, test_counts)}
 
 
 def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
@@ -244,6 +247,10 @@ class PreparedData:
 def load_prepared(root, tier=None):
     root = Path(root)
     manifest = read_json(root / "manifest.json")
+    if manifest["version"] == MIXED_SPLIT_VERSION:
+        from .mixed import load_mixed
+
+        return load_mixed(root, manifest, tier)
     queries = {split: read_rows(prepared_file(root, manifest, f"queries/{split}.jsonl")) for split in QUERIES}
     if manifest["version"] == "grouped-v1":
         tier = "full" if tier is None else tier
@@ -255,11 +262,11 @@ def load_prepared(root, tier=None):
         if object_hash(content) != context_id:
             raise ValueError("Invalid context_id")
         return PreparedData(manifest, tier, queries, {context_id: context}, {"val": context_id, "test": context_id}, [])
-    if manifest["version"] not in {"grouped-v2", SPLIT_VERSION}:
+    if manifest["version"] not in {"grouped-v2", *RANDOM_CONTEXT_VERSIONS}:
         raise ValueError(f"Unsupported prepared data version: {manifest['version']}")
 
     plan = read_json(prepared_file(root, manifest, "schedule.json"))
-    if manifest["version"] == SPLIT_VERSION:
+    if manifest["version"] in RANDOM_CONTEXT_VERSIONS:
         evaluation_size = plan["evaluation_context_size"]
         train_min, train_max = plan["train_context_range"]
     else:
@@ -294,6 +301,6 @@ def load_prepared(root, tier=None):
         raise ValueError("Prepared schedule has no training rounds")
     schedule = {"sha256": manifest["files"]["schedule.json"], "rounds": len(rounds),
                 "queries_per_round": plan["queries_per_round"], "evaluation_contexts": evaluation}
-    if manifest["version"] == SPLIT_VERSION:
+    if manifest["version"] in RANDOM_CONTEXT_VERSIONS:
         schedule.update(train_context_range=[train_min, train_max], evaluation_context_size=evaluation_size)
     return PreparedData(manifest, str(evaluation_size), queries, contexts, evaluation, rounds, schedule)

@@ -52,9 +52,9 @@ class BenchmarkTests(unittest.TestCase):
         development = [row for name in ("train_pool", "adapt", "val") for row in split[name]]
         held_out = split["test_pool"] + split["test"]
         self.assertEqual(len(development), 680)
-        self.assertEqual(len(held_out), 350)
+        self.assertEqual(len(held_out), 351)
         self.assertTrue(all(row["row_id"].startswith("train:") for row in development))
-        self.assertTrue(all(row["row_id"].startswith("test:") for row in held_out))
+        self.assertEqual([row["row_id"] for row in held_out if row["row_id"].startswith("train:")], ["train:680"])
         self.assertTrue(set(map(feature_key, development)).isdisjoint(map(feature_key, held_out)))
 
 

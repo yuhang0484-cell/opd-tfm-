@@ -12,7 +12,7 @@ from .benchmarks import target_unit
 from .data import load_prepared, prepared_file
 from .export import MODEL_WINDOW, RESPONSE_TOKENS, load_tokenizer, model_identity
 from .numeric import PROTOCOL_VERSION, NumericResult, domain_for, finish, prefix_text, round_display, score
-from .prompt import TEMPLATE_VERSION, prompt_ids, render_prompt
+from .prompt import TEMPLATE_VERSION, prompt_ids, render_prompt, training_template
 from .teacher import match_cache
 
 
@@ -34,13 +34,13 @@ def metrics(rows):
     }
 
 
-def student_checkpoint(root, method, context, cache, model_fingerprints, schedule=None):
+def student_checkpoint(root, method, context, cache, model_fingerprints, schedule=None, template=TEMPLATE_VERSION):
     root = Path(root)
     info = read_json(root / "checkpoint.json")
     matches = {
         "method": method, "cache_sha256": cache["predictions_sha256"],
         "model_fingerprints": model_fingerprints, "prepared_sha256": cache["prepared_sha256"],
-        "template": TEMPLATE_VERSION, "numeric_protocol": PROTOCOL_VERSION,
+        "template": template, "numeric_protocol": PROTOCOL_VERSION,
     }
     if schedule is None:
         matches["context_id"] = context["context_id"]
@@ -120,14 +120,24 @@ def build_generator(base_model, weights, adapter, device, domain, temperature=0.
     return generate
 
 
+def evaluation_source(root, data, dataset):
+    if data.manifest["dataset"] == "mixed":
+        if dataset not in data.sources:
+            raise ValueError("Select a dataset with --dataset when evaluating a mixed run")
+        return data.sources[dataset]
+    if dataset is not None and dataset != data.manifest["dataset"]:
+        raise ValueError("Evaluation dataset differs from the prepared dataset")
+    return Path(root), data
+
+
 def evaluate(args):
-    data = load_prepared(args.prepared, args.tier)
+    prepared = load_prepared(args.prepared, args.tier)
+    root, data = evaluation_source(args.prepared, prepared, getattr(args, "dataset", None))
     manifest = data.manifest
     dataset = manifest["dataset"]
     unit = target_unit(dataset)
     context = data.contexts[data.evaluation[args.split]]
-    cache_meta, cache = match_cache(args.prepared, data, args.cache)
-    root = Path(args.prepared)
+    cache_meta, cache = match_cache(args.prepared, prepared, args.cache)
     truth_path = prepared_file(root, manifest, f"truth/{args.split}.jsonl")
     truth = {row["row_id"]: float(row["true_target"]) for row in read_rows(truth_path)}
     rows = data.queries[args.split]
@@ -152,8 +162,10 @@ def evaluate(args):
         if args.method in {"sft", "grpo"}:
             if args.checkpoint is None:
                 raise ValueError("SFT or GRPO evaluation requires its exported checkpoint")
-            weights, checkpoint = student_checkpoint(args.checkpoint, args.method, context, cache_meta, identity,
-                                                     data.schedule)
+            weights, checkpoint = student_checkpoint(
+                args.checkpoint, args.method, context, cache_meta, identity, prepared.schedule,
+                training_template(prepared.manifest["dataset"]),
+            )
             if checkpoint["mode"] == "lora":
                 adapter = weights / "lora_adapter"
         generate = build_generator(args.model, weights, adapter, args.device, domain)
@@ -224,6 +236,8 @@ def compare(reference, candidate, destination):
     for key in ("truth_sha256", "split", "template", "numeric_protocol"):
         if left[key] != right[key]:
             raise ValueError(f"Paired evaluations differ on {key}")
+    if left.get("dataset") != right.get("dataset"):
+        raise ValueError("Paired evaluations require the same dataset")
     if left["prepared_sha256"] != right["prepared_sha256"]:
         if (left["split"] != "val" or left["method"] != right["method"]
                 or left["method"] not in {"median", "teacher", "base"}
@@ -267,9 +281,10 @@ def diagnose(args):
 
     if args.samples < 2 or not 0 < args.temperature <= 2:
         raise ValueError("Sampling diagnostics need at least two candidates and a positive temperature")
-    data = load_prepared(args.prepared, args.tier)
+    prepared = load_prepared(args.prepared, args.tier)
+    _, data = evaluation_source(args.prepared, prepared, getattr(args, "dataset", None))
     context = data.contexts[data.evaluation["val"]]
-    cache_meta, cache = match_cache(args.prepared, data, args.cache)
+    cache_meta, cache = match_cache(args.prepared, prepared, args.cache)
     dataset = data.manifest["dataset"]
     domain = domain_for(dataset)
     fingerprints = model_identity(args.model)

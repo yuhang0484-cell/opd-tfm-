@@ -62,7 +62,7 @@ class DataTests(unittest.TestCase):
             self.assertGreater(len({len(data.contexts[key]["examples"]) for key, _ in data.rounds}), 1)
             prompt = render_prompt(visits[0][0], visits[0][1], "synthetic")[0]["content"]
             self.assertEqual(prompt.count(" -> "), len(visits[0][0]["examples"]))
-            build_cache(prepared, None, teacher, None, "cpu", 45)
+            build_cache(prepared, None, teacher, "cpu", 45)
             _, preds = match_cache(prepared, data, teacher)
             self.assertEqual(len(preds), 18 * 16 + 100 + 150)
             self.assertNotIn("true_target", next(iter(preds.values())))

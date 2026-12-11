@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .benchmarks import BENCHMARKS
 from .data import EVALUATION_CONTEXT_SIZE, TRAIN_CONTEXT_RANGE, prepare
+from .mixed import QUERY_BATCH_SIZES, prepare_mixed
 from .teacher import build_cache
 
 
@@ -31,11 +32,18 @@ def main():
     data.add_argument("--rounds", type=int, default=25)
     data.add_argument("--queries-per-round", type=int, default=16)
 
-    teacher = commands.add_parser("cache", help="fit the teacher on each context and cache its predictions")
+    mixed = commands.add_parser("prepare-mixed", help="combine six full splits into one mixed training plan")
+    mixed.add_argument("--prepared", type=Path, nargs=6, required=True)
+    mixed.add_argument("--out", type=Path, required=True)
+    mixed.add_argument("--rounds", type=int, default=25)
+    mixed.add_argument("--queries-per-dataset", type=int, choices=QUERY_BATCH_SIZES, default=16)
+    mixed.add_argument("--context-seed", type=int, default=43)
+    mixed.add_argument("--query-seed", type=int, default=47)
+
+    teacher = commands.add_parser("cache", help="cache frozen Kumo Tabular predictions")
     teacher.add_argument("--prepared", type=Path, required=True)
     teacher.add_argument("--tier", help="evaluation context size (inferred from the schedule), or legacy full/64")
     teacher.add_argument("--out", type=Path, required=True)
-    teacher.add_argument("--checkpoint", type=Path)
     teacher.add_argument("--device", default="cpu")
     teacher.add_argument("--seed", type=int, default=45)
 
@@ -57,7 +65,7 @@ def main():
         training.add_argument(f"--{name}", type=Path, required=True)
     training.add_argument("--cache", type=Path)
     training.add_argument("--gpus", type=int, required=True)
-    training.add_argument("--steps", type=int, required=True)
+    training.add_argument("--steps", type=int, required=True, help="number of prepared context rounds")
     training.add_argument("--seed", type=int, default=46)
     training.add_argument("--save-every", type=int, default=10)
     training.add_argument("--lr", type=float)
@@ -77,6 +85,8 @@ def main():
     add_artifact_args(eval_parser)
     eval_parser.add_argument("--method", choices=("median", "teacher", "base", "sft", "grpo"), required=True)
     eval_parser.add_argument("--split", choices=("val", "test"), required=True)
+    eval_parser.add_argument("--dataset", choices=("uci-concrete-165", *BENCHMARKS),
+                             help="which dataset to score in a mixed run")
     eval_parser.add_argument("--model", type=Path)
     eval_parser.add_argument("--checkpoint", type=Path)
     eval_parser.add_argument("--device", default="cuda:0")
@@ -89,6 +99,8 @@ def main():
     diagnosis.add_argument("--samples", type=int, default=4)
     diagnosis.add_argument("--seed", type=int, default=46)
     diagnosis.add_argument("--device", default="cuda:0")
+    diagnosis.add_argument("--dataset", choices=("uci-concrete-165", *BENCHMARKS),
+                           help="which dataset to diagnose in a mixed run")
     diagnosis.add_argument("--out", type=Path, required=True)
 
     comparison = commands.add_parser("compare", help="compare two evaluations on the same rows")
@@ -103,8 +115,10 @@ def main():
                 args.split_seed, args.context_seed, args.synthetic_seed,
                 context_size=args.context_size, rounds=args.rounds, queries_per_round=args.queries_per_round,
                 query_seed=args.query_seed, dataset=args.dataset)
+    elif args.command == "prepare-mixed":
+        prepare_mixed(args.prepared, args.out, args.rounds, args.queries_per_dataset, args.context_seed, args.query_seed)
     elif args.command == "cache":
-        build_cache(args.prepared, args.tier, args.out, args.checkpoint, args.device, args.seed)
+        build_cache(args.prepared, args.tier, args.out, args.device, args.seed)
     elif args.command == "lengths":
         from .export import scan_lengths
 

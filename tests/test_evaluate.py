@@ -17,7 +17,7 @@ class EvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare(root / "prepared", None, 42, 43, 44, rounds=2)
-            build_cache(root / "prepared", None, root / "teacher", None, "cpu", 45)
+            build_cache(root / "prepared", None, root / "teacher", "cpu", 45)
             args = SimpleNamespace(prepared=root / "prepared", cache=root / "teacher", tier=None,
                                    split="val", model=None, checkpoint=None, method="median", out=root / "median")
             evaluate(args)
@@ -45,7 +45,7 @@ class EvaluationTests(unittest.TestCase):
             for size, destination in ((100, reference), (128, candidate)):
                 prepared, cache = root / f"prepared-{size}", root / f"teacher-{size}"
                 prepare(prepared, None, 42, 43, 44, context_size=size, rounds=1)
-                build_cache(prepared, None, cache, None, "cpu", 45)
+                build_cache(prepared, None, cache, "cpu", 45)
                 evaluate(SimpleNamespace(prepared=prepared, cache=cache, tier=None, split="val",
                                          model=None, checkpoint=None, method="teacher", out=destination))
 

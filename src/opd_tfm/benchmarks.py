@@ -18,6 +18,10 @@ SIDE_EFFECTS = {label: rank for rank, label in enumerate(
 )}
 REVIEW_INPUTS = {"rating", "effectiveness", "sideEffects", "benefitsReview", "sideEffectsReview"}
 AIRFOIL_COLUMNS = ("frequency_hz", "attack_deg", "chord_m", "velocity_mps", "displacement_m")
+WINE_COLUMNS = (
+    "fixed_acidity", "volatile_acidity", "citric_acid", "residual_sugar", "chlorides",
+    "free_sulfur_dioxide", "total_sulfur_dioxide", "density", "ph", "sulphates", "alcohol",
+)
 
 
 @dataclass(frozen=True)
@@ -103,6 +107,16 @@ def read_airfoil(source):
     return [(f"{index:04d}", values) for index, values in enumerate(records, 1)], None
 
 
+def read_red_wine(source):
+    """Read the original semicolon-delimited UCI red wine release."""
+    with source.open(encoding="utf-8-sig", newline="") as stream:
+        records = list(csv.reader(stream, delimiter=";"))
+    expected = (*WINE_COLUMNS, "quality")
+    if len(records) != 1600 or tuple(name.lower().replace(" ", "_") for name in records[0]) != expected:
+        raise ValueError("Expected the UCI winequality-red.csv header and 1,599 data rows")
+    return [(f"{index:04d}", values) for index, values in enumerate(records[1:], 1)], None
+
+
 BENCHMARKS = {
     "boston-housing": Benchmark(
         BOSTON_COLUMNS,
@@ -136,6 +150,12 @@ frequency_hz is the frequency. attack_deg is the angle of attack in degrees.
 chord_m is the chord length in meters. velocity_mps is the free-stream velocity in meters per second.
 displacement_m is the suction-side displacement thickness in meters.""",
         "dB", ("0", "200"), read_airfoil,
+    ),
+    "red-wine-quality": Benchmark(
+        WINE_COLUMNS,
+        """Predict the sensory quality score of a red Vinho Verde wine on the 0 to 10 scale.
+The inputs are physicochemical measurements. ph is acidity on the pH scale and alcohol is percent by volume.""",
+        "points (0–10)", ("0", "10"), read_red_wine,
     ),
 }
 
