@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from .benchmarks import BENCHMARKS
-from .data import EVALUATION_CONTEXT_SIZE, TRAIN_CONTEXT_RANGE, prepare
+from .data import DEFAULT_TRAIN_ROUNDS, EVALUATION_CONTEXT_SIZE, TRAIN_CONTEXT_RANGE, prepare
 from .teacher import build_cache
 
 
@@ -28,7 +28,8 @@ def main():
         f"{TRAIN_CONTEXT_RANGE[0]}–{TRAIN_CONTEXT_RANGE[1]} per training round "
         f"and {EVALUATION_CONTEXT_SIZE} for evaluation"
     ))
-    data.add_argument("--rounds", type=int, default=25)
+    data.add_argument("--rounds", type=int, default=DEFAULT_TRAIN_ROUNDS,
+                      help="number of training context rounds (default: %(default)s)")
     data.add_argument("--queries-per-round", type=int, default=16)
 
     teacher = commands.add_parser("cache", help="cache frozen TabPFN V2 predictive means")

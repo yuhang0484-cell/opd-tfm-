@@ -16,8 +16,8 @@ python -m pip install -e '.[concrete,teacher,export]'
 OPD_DATASET=uci-concrete-165
 OPD_MODEL="$PWD/checkpoints/Qwen3-8B"
 OPD_TEACHER="$PWD/checkpoints/tabpfn-v2-regressor.ckpt"
-OPD_PREP="$PWD/data/six-capped/$OPD_DATASET"
-OPD_RUN="$PWD/runs/single-dataset-tabpfn-v2/$OPD_DATASET"
+OPD_RUN="$PWD/runs/single-dataset-tabpfn-v2-50/$OPD_DATASET"
+OPD_PREP="$OPD_RUN/prepared"
 OPD_CACHE="$OPD_RUN/teacher"
 OPD_EXPORT="$OPD_RUN/export"
 
@@ -45,30 +45,30 @@ uv pip install --python "$OPD_PY" -e .
 "$OPD_PY" integrations/install_verl_hook.py "$OPD_VERL"
 ```
 
-短跑时用同一数据源执行 `prepare --rounds 1 --queries-per-round 4`，在新目录重建教师缓存和导出，两种方法都使用 `--profile smoke --steps 1 --save-every 1`。下表是每个数据集在主配置下的 25 轮预算。
+主实验为每个数据集准备 50 个上下文轮次，每轮 16 条 query。两种方法各遍历这份训练计划一次，GRPO 每批 rollout 执行 1 个 PPO inner epoch。短跑时用同一数据源执行 `prepare --rounds 1 --queries-per-round 4`，在新目录重建教师缓存和导出，两种方法都使用 `--profile smoke --steps 1 --save-every 1`。
 
-| 每个数据集 | 每轮 query | 25 轮优化器更新 | 25 轮生成候选 |
+| 每个数据集 | 每轮 query | 50 轮优化器更新 | 50 轮生成候选 |
 |---|---:|---:|---:|
-| SFT | 16 | 25 | — |
-| GRPO | 16 | 50 | 1,600 |
+| SFT | 16 | 50 | — |
+| GRPO | 16 | 100 | 3,200 |
 
 ```bash
 "$OPD_PY" -m opd_tfm train --method sft --profile main --mode lora --lr 1e-5 \
   --data "$OPD_EXPORT" --model "$OPD_MODEL" --verl "$OPD_VERL" \
-  --gpus 1 --steps 25 --out "$OPD_RUN/sft"
+  --gpus 1 --steps 50 --out "$OPD_RUN/sft"
 "$OPD_PY" -m opd_tfm train --method grpo --profile main --mode lora \
   --data "$OPD_EXPORT" --cache "$OPD_CACHE" --model "$OPD_MODEL" --verl "$OPD_VERL" \
-  --gpus 1 --steps 25 --max-num-seqs 4 --rollout-memory 0.5 --out "$OPD_RUN/grpo"
+  --gpus 1 --steps 50 --max-num-seqs 4 --rollout-memory 0.5 --out "$OPD_RUN/grpo"
 ```
 
-SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数，用 `--print-budget` 读出计划更新次数、候选数、epoch 和 query 覆盖率。单卡 80 GB 的长 prompt 短跑、K=4／8 对照和继续训练到 50 轮的条件见 [训练预算与文献对照](docs/training-budget.md)。续跑使用原命令及 `--resume`。运行目录保存配置、数据与教师哈希、预算、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。
+SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数，用 `--print-budget` 读出计划更新次数、候选数、epoch 和 query 覆盖率。续跑使用原命令及 `--resume`。运行目录保存配置、数据与教师哈希、预算、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。单卡 80 GB 的长 prompt 短跑和 K=4／8 对照见 [训练预算与文献对照](docs/training-budget.md)。
 
 ## 同源验证与留出测试
 
-先在本数据集的验证集上选择共同轮次和超参，冻结配置后用其留出测试集评估。SFT、GRPO 和原始 Qwen 使用相同的同源测试上下文与查询，按相同的生成和数值解析规则出预测。下面的命令导出第 25 轮 checkpoint 并生成配对测试报告。
+先在本数据集的验证集上选择共同轮次和超参，冻结配置后用其留出测试集评估。SFT、GRPO 和原始 Qwen 使用相同的同源测试上下文与查询，按相同的生成和数值解析规则出预测。下面以第 50 轮 checkpoint 为例生成配对测试报告。
 
 ```bash
-OPD_STEP=25
+OPD_STEP=50
 OPD_SPLIT=test
 for method in sft grpo; do
   "$OPD_PY" -m opd_tfm checkpoint --run "$OPD_RUN/$method" --step "$OPD_STEP" --verl "$OPD_VERL" \

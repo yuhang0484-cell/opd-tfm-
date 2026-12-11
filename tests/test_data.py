@@ -29,6 +29,19 @@ class DataTests(unittest.TestCase):
         actual = [sorted(row["row_id"] for row in part) for part in split_rows(rows, 42).values()]
         self.assertIn(["a", "b"], actual)
 
+    def test_default_50_round_plan_preserves_original_25_round_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare(root / "original", None, 42, 43, 44, rounds=25)
+            prepare(root / "extended", None, 42, 43, 44)
+            original = load_prepared(root / "original")
+            extended = load_prepared(root / "extended")
+            self.assertEqual(len(extended.rounds), 50)
+            self.assertEqual(extended.rounds[:25], original.rounds)
+            self.assertEqual(extended.evaluation, original.evaluation)
+            self.assertEqual(extended.queries, original.queries)
+            self.assertEqual(sum(len(queries) for _, queries in extended.rounds), 800)
+
     def test_prepare_and_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             prepared, teacher = Path(tmp) / "data", Path(tmp) / "teacher"

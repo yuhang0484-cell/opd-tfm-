@@ -39,10 +39,10 @@ SFT 的优化器更新按全局有效 batch 计数。GRPO 的一个 rollout 批�
 |---|---:|---:|---:|---:|---:|
 | 资源短跑，1 轮，每轮 4 条 | 4 | 1 | 1 | 16 | 32 |
 | 25 轮，每轮 16 条 | 400 | 25 | 50 | 1,600 | 3,200 |
-| 50 轮，每轮 16 条 | 800 | 50 | 100 | 3,200 | 6,400 |
+| 主实验，50 轮，每轮 16 条 | 800 | 50 | 100 | 3,200 | 6,400 |
 | 100 轮，每轮 16 条 | 1,600 | 100 | 200 | 6,400 | 12,800 |
 
-每套输入是随轮次变化的上下文和 query 组成的有序计划。跑完 25 轮导出算遍历该导出一次。跑 50 轮或 100 轮时优先准备较长计划，在同一轮数保存 SFT 与 GRPO 的 checkpoint。延长计划会继续使用原划分、上下文抽样种子和 query 顺序。它增加的是带新上下文的输入，底层对该导出仍只遍历一次。
+每套输入是随轮次变化的上下文和 query 组成的有序计划。50 轮主实验保留原划分、前 25 轮的上下文和 query 顺序，再按相同种子追加 25 轮。两条训练路径各遍历 50 轮导出一次，在相同轮次保存 checkpoint。
 
 | 数据集 | 适配池大小 | 25 轮覆盖的不同 query | 50 轮覆盖的不同 query |
 |---|---:|---:|---:|
@@ -53,13 +53,13 @@ SFT 的优化器更新按全局有效 batch 计数。GRPO 的一个 rollout 批�
 | 翼型噪声 | 408 | 400 | 408 |
 | 红葡萄酒质量 | 435 | 400 | 435 |
 
-电影和 DrugLib 先抽到 2,000 条后，25 轮适配 query 覆盖率从旧全量计划的 2.5%／32.6% 变为 73.5%／67.5%。50 轮可覆盖全部适配 query。Boston 第 25 轮时每个独立 query 平均已经出现约 4.4 次，虽然每轮条件示例可能不同，仍优先用第 10、20、25 轮的验证 MAE 判断是否值得延长。其他表先看 25 轮；如果验证曲线还在改善，用 50 轮作为下一档。100 轮留作进一步延长的可运行预算，暂未从学生验证数据确定最优轮数。
+50 轮覆盖六套数据各自的全部适配 query。Boston 的 90 条不同 query 平均各出现约 8.9 次，使用随轮次变化的上下文。用验证 MAE 判断已保存 checkpoint 的泛化表现，100 轮保留为可选延长预算。
 
 ## 单张 80 GB NVIDIA CUDA 卡
 
 从 BF16 LoRA 开始，两种方法使用同一模式。Qwen3-8B 约 82 亿参数，BF16 底座权重约 16.4 GB。全参 AdamW 常见 FP32 两阶状态约需 65.6 GB，另需梯度、激活和训练引擎的显存。本项目固定 veRL 全参配置默认使用 FP32 参数存储和关闭卸载，单卡资源首跑优先用 LoRA。 [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) · [固定 veRL FSDP 配置](https://github.com/verl-project/verl/blob/769b3e600203af5257caad7b7cdb4588b75e4e2e/verl/trainer/config/engine/fsdp.yaml) · [AdamW 显存拆分](https://huggingface.co/docs/transformers/v4.57.1/en/model_memory_anatomy)
 
-K 表示每条 query 最终采样几个候选。vLLM 并发上限控制同时处理的序列，是单独的资源参数。用 BF16、36 层和 8 个 KV heads（每 head 128 维）估算，普通 KV cache 每 token 是 144 KiB。如果每条序列约 16k tokens，4 条并发的 KV cache 原始上界约 8.8 GiB，16 条约 35 GiB，实际还受 block、前缀复用、调度以及显存配置影响。资源首跑用 `--max-num-seqs 4 --rollout-memory 0.5`，记录 rollout、旧策略前向、反向与更新峰值。先用 Boston 的 `--context-seed 6 --rounds 1 --queries-per-round 4` 验证 150 条上下文，再用 25 轮主配置。 [Qwen3-8B 模型配置](https://huggingface.co/Qwen/Qwen3-8B/blob/b968826d9c46dd6066d109eabc6255188de91218/config.json) · [vLLM 调优文档](https://docs.vllm.ai/en/latest/configuration/optimization/)
+K 表示每条 query 最终采样几个候选。vLLM 并发上限控制同时处理的序列，是单独的资源参数。用 BF16、36 层和 8 个 KV heads（每 head 128 维）估算，普通 KV cache 每 token 是 144 KiB。如果每条序列约 16k tokens，4 条并发的 KV cache 原始上界约 8.8 GiB，16 条约 35 GiB，实际还受 block、前缀复用、调度以及显存配置影响。资源首跑用 `--max-num-seqs 4 --rollout-memory 0.5`，记录 rollout、旧策略前向、反向与更新峰值。先用 Boston 的 `--context-seed 6 --rounds 1 --queries-per-round 4` 验证 150 条上下文，再用 50 轮主配置。 [Qwen3-8B 模型配置](https://huggingface.co/Qwen/Qwen3-8B/blob/b968826d9c46dd6066d109eabc6255188de91218/config.json) · [vLLM 调优文档](https://docs.vllm.ai/en/latest/configuration/optimization/)
 
 ## 调参和留出评估
 

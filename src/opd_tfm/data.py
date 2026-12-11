@@ -18,6 +18,7 @@ COUNTS = {"train_pool": 300, "adapt": 280, "val": 100, "test_pool": 200, "test":
 BOSTON_COUNTS = {"train_pool": 150, "adapt": 90, "val": 48, "test_pool": 140, "test": 78}
 TRAIN_CONTEXT_RANGE = (50, 150)
 EVALUATION_CONTEXT_SIZE = 100
+DEFAULT_TRAIN_ROUNDS = 50
 MAX_BENCHMARK_ROWS = 2000
 CONCRETE_COLUMNS = ("cement", "slag", "ash", "water", "sp", "coarse", "fine", "age")
 UCI_HEADER_PREFIXES = (
@@ -139,7 +140,7 @@ def benchmark_splits(dataset, rows, official_test, seed):
 
 
 def prepare(destination, source, split_seed, context_seed, synthetic_seed, *,
-            context_size=None, rounds=25, queries_per_round=16, query_seed=47, dataset=None):
+            context_size=None, rounds=DEFAULT_TRAIN_ROUNDS, queries_per_round=16, query_seed=47, dataset=None):
     sampling = {}
     if dataset is not None:
         if source is None:

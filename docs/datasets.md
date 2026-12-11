@@ -33,12 +33,13 @@ unzip -n data/raw/airfoil.zip airfoil_self_noise.dat -d data/raw
 curl -fL 'https://archive.ics.uci.edu/static/public/186/wine+quality.zip' -o data/raw/wine.zip
 unzip -n data/raw/wine.zip winequality-red.csv -d data/raw
 
-opd prepare --concrete data/raw/Concrete_Data.xls --out data/six-capped/uci-concrete-165
-opd prepare --dataset boston-housing --input data/raw/boston.txt --out data/six-capped/boston-housing
-opd prepare --dataset movie-runtime --input data/raw/movies.csv --out data/six-capped/movie-runtime
-opd prepare --dataset druglib-satisfaction --input data/raw/druglib.zip --out data/six-capped/druglib-satisfaction
-opd prepare --dataset airfoil-noise --input data/raw/airfoil_self_noise.dat --out data/six-capped/airfoil-noise
-opd prepare --dataset red-wine-quality --input data/raw/winequality-red.csv --out data/six-capped/red-wine-quality
+OPD_RUNS="$PWD/runs/single-dataset-tabpfn-v2-50"
+opd prepare --concrete data/raw/Concrete_Data.xls --out "$OPD_RUNS/uci-concrete-165/prepared"
+opd prepare --dataset boston-housing --input data/raw/boston.txt --out "$OPD_RUNS/boston-housing/prepared"
+opd prepare --dataset movie-runtime --input data/raw/movies.csv --out "$OPD_RUNS/movie-runtime/prepared"
+opd prepare --dataset druglib-satisfaction --input data/raw/druglib.zip --out "$OPD_RUNS/druglib-satisfaction/prepared"
+opd prepare --dataset airfoil-noise --input data/raw/airfoil_self_noise.dat --out "$OPD_RUNS/airfoil-noise/prepared"
+opd prepare --dataset red-wine-quality --input data/raw/winequality-red.csv --out "$OPD_RUNS/red-wine-quality/prepared"
 ```
 
 | 原始文件 | SHA-256 |
@@ -50,4 +51,4 @@ opd prepare --dataset red-wine-quality --input data/raw/winequality-red.csv --ou
 | `airfoil_self_noise.dat` | `74c75fd71783f1e6b71f8a622b993dc592897a97cd689c5090a07147a1b097b3` |
 | `winequality-red.csv` | `4a402cf041b025d4566d954c3b9ba8635a3a8a01e039005d97d6a710278cf05e` |
 
-以上命令会为每个数据集生成独立的 `grouped-v4` 划分与训练计划。每套数据分别生成 TabPFN V2 预测均值缓存和 SFT／GRPO 导出，训练与留出评估均使用该数据集自己的目录。 [README](../README.md)
+以上命令会为每个数据集生成独立的 `grouped-v4` 划分和 50 轮训练计划。每套数据分别生成 TabPFN V2 预测均值缓存和 SFT／GRPO 导出，训练与留出评估均使用该数据集自己的目录。 [README](../README.md)
