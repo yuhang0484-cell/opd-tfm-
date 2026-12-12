@@ -35,12 +35,12 @@ SFT 的优化器更新按全局有效 batch 计数。GRPO 的一个 rollout 批�
 
 ## 本项目当前预算
 
-| 计划前缀 | query 次数 | SFT 更新 | GRPO 更新 | K=4 候选 | K=8 候选 |
-|---|---:|---:|---:|---:|---:|
-| 资源短跑，1 轮，每轮 4 条 | 4 | 1 | 1 | 16 | 32 |
-| 25 轮，每轮 16 条 | 400 | 25 | 50 | 1,600 | 3,200 |
-| 主实验，50 轮，每轮 16 条 | 800 | 50 | 100 | 3,200 | 6,400 |
-| 100 轮，每轮 16 条 | 1,600 | 100 | 200 | 6,400 | 12,800 |
+| 计划前缀 | query 次数 | SFT 更新 | GRPO 更新 | K=4 候选 | K=8 候选 | K=16 候选 |
+|---|---:|---:|---:|---:|---:|---:|
+| 资源短跑，1 轮，每轮 4 条 | 4 | 1 | 1 | 16 | 32 | 64 |
+| 25 轮，每轮 16 条 | 400 | 25 | 50 | 1,600 | 3,200 | 6,400 |
+| 主实验，50 轮，每轮 16 条 | 800 | 50 | 100 | 3,200 | 6,400 | 12,800 |
+| 100 轮，每轮 16 条 | 1,600 | 100 | 200 | 6,400 | 12,800 | 25,600 |
 
 每套输入是随轮次变化的上下文和 query 组成的有序计划。50 轮主实验保留原划分、前 25 轮的上下文和 query 顺序，再按相同种子追加 25 轮。两条训练路径各遍历 50 轮导出一次，在相同轮次保存 checkpoint。
 
@@ -59,13 +59,13 @@ SFT 的优化器更新按全局有效 batch 计数。GRPO 的一个 rollout 批�
 
 从 BF16 LoRA 开始，两种方法使用同一模式。Qwen3-8B 约 82 亿参数，BF16 底座权重约 16.4 GB。全参 AdamW 常见 FP32 两阶状态约需 65.6 GB，另需梯度、激活和训练引擎的显存。本项目固定 veRL 全参配置默认使用 FP32 参数存储和关闭卸载，单卡资源首跑优先用 LoRA。 [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) · [固定 veRL FSDP 配置](https://github.com/verl-project/verl/blob/769b3e600203af5257caad7b7cdb4588b75e4e2e/verl/trainer/config/engine/fsdp.yaml) · [AdamW 显存拆分](https://huggingface.co/docs/transformers/v4.57.1/en/model_memory_anatomy)
 
-K 表示每条 query 最终采样几个候选。vLLM 并发上限控制同时处理的序列，是单独的资源参数。用 BF16、36 层和 8 个 KV heads（每 head 128 维）估算，普通 KV cache 每 token 是 144 KiB。如果每条序列约 16k tokens，4 条并发的 KV cache 原始上界约 8.8 GiB，16 条约 35 GiB，实际还受 block、前缀复用、调度以及显存配置影响。资源首跑用 `--max-num-seqs 4 --rollout-memory 0.5`，记录 rollout、旧策略前向、反向与更新峰值。先用 Boston 的 `--context-seed 6 --rounds 1 --queries-per-round 4` 验证 150 条上下文，再用 50 轮主配置。 [Qwen3-8B 模型配置](https://huggingface.co/Qwen/Qwen3-8B/blob/b968826d9c46dd6066d109eabc6255188de91218/config.json) · [vLLM 调优文档](https://docs.vllm.ai/en/latest/configuration/optimization/)
+K 表示每条 query 最终采样几个候选。vLLM 并发上限控制同时处理的序列，是单独的资源参数。用 BF16、36 层和 8 个 KV heads（每 head 128 维）估算，普通 KV cache 每 token 是 144 KiB。如果每条序列约 16k tokens，4 条并发的 KV cache 原始上界约 8.8 GiB，16 条约 35 GiB，实际还受 block、前缀复用、调度以及显存配置影响。资源首跑用 `--max-num-seqs 4 --rollout-memory 0.5`，记录 rollout、旧策略前向、反向与更新峰值。先用 Boston 的 `--context-seed 6 --rounds 1 --queries-per-round 4` 验证 150 条上下文。GRPO 可加 `--rollouts-per-query 16` 测试主实验的每条 query 候选数。 [Qwen3-8B 模型配置](https://huggingface.co/Qwen/Qwen3-8B/blob/b968826d9c46dd6066d109eabc6255188de91218/config.json) · [vLLM 调优文档](https://docs.vllm.ai/en/latest/configuration/optimization/)
 
 ## 调参和留出评估
 
-1. 固定主配置 B=16、GRPO M=8、inner epoch=1。保留 16-token 生成上限和数值规则，先用 K=4、温度 0.7，LoRA 学习率以两边各自的 `1e-5` 起点验证。学习率和训练轮数由各自的验证 MAE 决定。保持相同的 checkpoint 轮次比较两条方法。
-2. 从少量固定验证 query 检查温度 0.5、0.7、0.9 的合法输出率、对教师误差和组内零方差比例。使用 `diagnose --max-rows 32 --samples 4`。再对候选温度用 `--samples 8` 运行，逐 query 使用相同 seed，K=4 与 K=8 的前四个候选由同一随机序列产生。诊断应在同一模型、软件环境与种子下比较。
-3. 若 K=4 的零方差组偏多且 K=8 的诊断确实增加有效信号，用 `--profile main --rollouts-per-query 8` 做配对对照。它保持 query 计划、B/M、epoch、学习率和更新次数，候选数翻倍。原有 `k8` 配置每轮只用 8 条 query，适用于固定候选预算的另一项对照。
+1. 主配置使用 B=16、GRPO K=16、M=8 和 1 个 PPO inner epoch。每轮采样 256 个候选，组成两个各 128 个候选的 PPO 小批次。保留 16-token 生成上限和数值规则，温度从 0.7 起步，LoRA 学习率以两边各自的 `1e-5` 起点验证。用各自的验证 MAE 选择学习率和 checkpoint，比较时使用相同轮次。
+2. 用固定验证 query 检查合法输出率、对教师误差和组内零方差比例。通过 `diagnose --max-rows 32 --samples 16` 生成每条 query 的 16 个候选，再按前 4 个、前 8 个和全部 16 个比较。诊断使用同一模型、软件环境与种子。
+3. 使用 `--profile main --rollouts-per-query 4` 或 `--profile main --rollouts-per-query 8` 做固定查询计划的对照。原有 `k8` 配置每轮使用 8 条 query，搭配对应的独立训练计划。
 4. 用两边同一个训练命令加 `--print-budget` 核对计划消耗的输入、适配池覆盖率、候选、更新和预制计划遍历比例。实际训练会同时保存 `budget.json`；rollout 审计与运行日志记录实测活动。用验证集选择轮次和配置后，才对两边相同的留出 query 和上下文计算最终 MAE。
 
 上述为单卡起始配方和计划预算。实际 CUDA 权重加载、峰值、Qwen 生成、optimizer 更新和学生 MAE 需在训练机实测。

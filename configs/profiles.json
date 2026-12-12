@@ -1,6 +1,7 @@
 {
   "smoke": {"B": 4, "K": 4, "M": 4, "normalize_std": true},
-  "main": {"B": 16, "K": 4, "M": 8, "normalize_std": true},
+  "main": {"B": 16, "K": 16, "M": 8, "normalize_std": true},
+  "sft-main": {"B": 16, "K": 4, "M": 8, "normalize_std": true},
   "no-std": {"B": 16, "K": 4, "M": 8, "normalize_std": false},
   "k8": {"B": 8, "K": 8, "M": 4, "normalize_std": true}
 }

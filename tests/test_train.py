@@ -18,9 +18,10 @@ class TrainTests(unittest.TestCase):
             _, _, main, main_profile = make_plan(args, manifest)
             args.profile = "k8"
             _, _, k8, k8_profile = make_plan(args, manifest)
-            self.assertEqual(main_profile["B"] * main_profile["K"], k8_profile["B"] * k8_profile["K"])
-            self.assertEqual(main_profile["M"] * main_profile["K"], k8_profile["M"] * k8_profile["K"])
+            self.assertEqual((main_profile["B"], main_profile["K"], main_profile["M"]), (16, 16, 8))
+            self.assertEqual((k8_profile["B"], k8_profile["K"], k8_profile["M"]), (8, 8, 4))
             self.assertIn("actor_rollout_ref.actor.ppo_mini_batch_size=8", main)
+            self.assertIn("actor_rollout_ref.rollout.n=16", main)
             self.assertIn("actor_rollout_ref.rollout.n=8", k8)
             self.assertIn("actor_rollout_ref.rollout.max_model_len=7016", main)
             self.assertIn("algorithm.rollout_correction.bypass_mode=false", main)
@@ -38,7 +39,9 @@ class TrainTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "actor DP"):
                 make_plan(args, manifest)
             args.method, args.profile, args.gpus, args.lr = "sft", "main", 2, 1e-5
-            _, _, sft, _ = make_plan(args, manifest)
+            _, _, sft, sft_profile = make_plan(args, manifest)
+            self.assertEqual(sft_profile, {"B": 16, "K": 4, "M": 8, "normalize_std": True})
+            self.assertFalse(any("rollout.n=" in override for override in sft))
             self.assertIn("model.lora_rank=16", sft)
             self.assertIn("model.lora_alpha=32", sft)
             self.assertIn('engine.strategy="fsdp2"', sft)
@@ -61,6 +64,8 @@ class TrainTests(unittest.TestCase):
                     self.assertIn("trainer.total_epochs=1", ordered)
                     self.assertIn("data.train_batch_size=16", ordered)
                     self.assertIn("trainer.total_training_steps=25", ordered)
+                    if method == "grpo":
+                        self.assertIn("actor_rollout_ref.rollout.n=16", ordered)
             args.steps = 26
             with self.assertRaisesRegex(ValueError, "prepared context schedule"):
                 make_plan(args, manifest)

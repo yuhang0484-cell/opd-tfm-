@@ -17,7 +17,9 @@
 
 六套主实验产物位于本地 `runs/single-dataset-tabpfn-v2-50`，其中 `verification.json` 记录各表的 SHA-256、输入长度、缓存数与对齐结果。导出使用了实测 Qwen3-8B tokenizer 和官方发布的权重指纹。 [Qwen3-8B 固定修订](https://huggingface.co/Qwen/Qwen3-8B/tree/b968826d9c46dd6066d109eabc6255188de91218)
 
-训练命令核对为每个数据集各 50 个训练批次，SFT 和 GRPO 的计划优化器更新次数分别为 50 和 100。默认 K=4 时，GRPO 每套生成 3,200 个候选。`runs/80gb-preflight-tabpfn-v2` 保留 Boston 的 150 条上下文资源短跑和 Concrete 的 100 轮计划。实际 Qwen 权重加载、学生训练与留出测试集 MAE 仍待训练机验证。 [预算文献与 80 GB 配置](training-budget.md)
+当前 GRPO 主配置使用 K=16。用固定 veRL 配置及其锁定的 PyArrow 24 重新核对六套导出，5,655 对输入的查询、上下文、prompt token 和教师缓存均一致。SFT 启动参数和预算与上一版本一致。每个数据集为 50 个训练批次，GRPO 每轮生成 256 个候选并计划更新两次。全程每套生成 12,800 个候选，SFT 和 GRPO 分别计划更新 50 和 100 次。`validated-budgets-k16.json` 记录六套的对齐和预算结果。
+
+`runs/80gb-preflight-tabpfn-v2` 保留 Boston 的 150 条上下文资源短跑和 Concrete 的 100 轮计划。实际 Qwen 权重加载、学生训练、显存峰值与留出测试集 MAE 仍待训练机验证。 [预算文献与 80 GB 配置](training-budget.md)
 
 ## 历史联合训练与 Kumo 验收
 

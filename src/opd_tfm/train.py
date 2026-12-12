@@ -33,7 +33,11 @@ def hydra_value(value):
 def make_plan(args, manifest):
     schedule = manifest.get("schedule")
     profile_name = args.profile or ("main" if schedule else "smoke")
-    profile = read_json(ROOT / "configs/profiles.json")[profile_name]
+    if args.method == "sft" and profile_name not in {"smoke", "main"}:
+        raise ValueError("SFT supports the smoke and main profiles")
+    # Resolve SFT's existing profile separately so its saved run configuration remains resumable.
+    profile_key = "sft-main" if args.method == "sft" and profile_name == "main" else profile_name
+    profile = read_json(ROOT / "configs/profiles.json")[profile_key]
     rollouts = getattr(args, "rollouts_per_query", None)
     if rollouts is not None:
         if args.method != "grpo" or rollouts < 2:
@@ -42,8 +46,6 @@ def make_plan(args, manifest):
     b, k, m = (profile[key] for key in ("B", "K", "M"))
     if args.gpus < 1 or args.steps < 1 or args.save_every < 1:
         raise ValueError("GPU count, training steps and checkpoint frequency must be positive")
-    if args.method == "sft" and profile_name not in {"smoke", "main"}:
-        raise ValueError("SFT supports the smoke and main profiles")
     if b > manifest["counts"]["adapt"]:
         raise ValueError("Train batch exceeds available adaptation queries")
     if schedule is not None and (b != schedule["queries_per_round"] or args.steps > schedule["rounds"]):

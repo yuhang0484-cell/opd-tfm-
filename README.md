@@ -45,12 +45,12 @@ uv pip install --python "$OPD_PY" -e .
 "$OPD_PY" integrations/install_verl_hook.py "$OPD_VERL"
 ```
 
-主实验为每个数据集准备 50 个上下文轮次，每轮 16 条 query。两种方法各遍历这份训练计划一次，GRPO 每批 rollout 执行 1 个 PPO inner epoch。短跑时用同一数据源执行 `prepare --rounds 1 --queries-per-round 4`，在新目录重建教师缓存和导出，两种方法都使用 `--profile smoke --steps 1 --save-every 1`。
+主实验为每个数据集准备 50 个上下文轮次，每轮 16 条 query。GRPO 对每条 query 在同一个 prompt 下采样 16 个候选，每批 rollout 执行 1 个 PPO inner epoch。两种方法各遍历这份训练计划一次。短跑时用同一数据源执行 `prepare --rounds 1 --queries-per-round 4`，在新目录重建教师缓存和导出，两种方法都使用 `--profile smoke --steps 1 --save-every 1`。
 
 | 每个数据集 | 每轮 query | 50 轮优化器更新 | 50 轮生成候选 |
 |---|---:|---:|---:|
 | SFT | 16 | 50 | — |
-| GRPO | 16 | 100 | 3,200 |
+| GRPO | 16 | 100 | 12,800 |
 
 ```bash
 "$OPD_PY" -m opd_tfm train --method sft --profile main --mode lora --lr 1e-5 \
@@ -61,7 +61,7 @@ uv pip install --python "$OPD_PY" -e .
   --gpus 1 --steps 50 --max-num-seqs 4 --rollout-memory 0.5 --out "$OPD_RUN/grpo"
 ```
 
-SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数，用 `--print-budget` 读出计划更新次数、候选数、epoch 和 query 覆盖率。续跑使用原命令及 `--resume`。运行目录保存配置、数据与教师哈希、预算、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。单卡 80 GB 的长 prompt 短跑和 K=4／8 对照见 [训练预算与文献对照](docs/training-budget.md)。
+SFT 的示例学习率用验证集确认。使用 `--print-command` 可先核对训练参数，用 `--print-budget` 读出计划更新次数、候选数、epoch 和 query 覆盖率。续跑使用相同的训练参数及 `--resume`，旧的 K=4 GRPO 主实验可显式传入 `--rollouts-per-query 4`。运行目录保存配置、数据与教师哈希、预算、状态、训练日志、checkpoint 以及 GRPO 逐样本审计。单卡 80 GB 的长 prompt 短跑和 K=4／8／16 对照见 [训练预算与文献对照](docs/training-budget.md)。
 
 ## 同源验证与留出测试
 
