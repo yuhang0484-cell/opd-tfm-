@@ -1,0 +1,2 @@
+- name: opd_numeric
+  _target_: opd_tfm.verl_agent.NumericAgent
